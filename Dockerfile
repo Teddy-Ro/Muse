@@ -4,7 +4,7 @@ WORKDIR /srv/wave
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -r -u 10001 wave && mkdir -p /data && chown wave /data
 COPY app.py library.py engine.py ./
-COPY melora/ melora/
+COPY muse/ muse/
 COPY static/ static/
 COPY samples/ samples/
 USER wave

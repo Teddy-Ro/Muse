@@ -8,5 +8,5 @@
 !samples/
 !samples/**
 
-!melora/
-!melora/*.py
+!muse/
+!muse/*.py

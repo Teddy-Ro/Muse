@@ -24,14 +24,14 @@ from werkzeug.exceptions import HTTPException
 
 from engine import DEFAULT, MODES, WEIGHTS, clamp, config, learn, norm, rank
 from library import SCHEMA, jamendo, metadata, parse, related, upsert
-from melora.audio import stage
-from melora.cache import LibraryCache
-from melora.covers import COVER_EXTS, cover_path, extract_embedded_cover
-from melora.jobs import SCHEMA as JOB_SCHEMA
-from melora.jobs import Jobs, process_jobs
-from melora.providers import Catalogue, configured
-from melora.routes import source_routes
-from melora.stream import streams
+from muse.audio import stage
+from muse.cache import LibraryCache
+from muse.covers import COVER_EXTS, cover_path, extract_embedded_cover
+from muse.jobs import SCHEMA as JOB_SCHEMA
+from muse.jobs import Jobs, process_jobs
+from muse.providers import Catalogue, configured
+from muse.routes import source_routes
+from muse.stream import streams
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("WAVE_DATA", ROOT / "data")).resolve()

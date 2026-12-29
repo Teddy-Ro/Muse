@@ -6,15 +6,15 @@ from unittest.mock import patch
 from test_app import wav
 
 import app
-from melora.audio import StagedAudio, download_ytdlp
-from melora.cache import LibraryCache
-from melora.covers import (
+from muse.audio import StagedAudio, download_ytdlp
+from muse.cache import LibraryCache
+from muse.covers import (
     cover_path,
     extract_embedded_cover,
     save_cover_url,
     upscale_thumbnail,
 )
-from melora.matching import (
+from muse.matching import (
     Download,
     Hit,
     Recording,
@@ -23,8 +23,8 @@ from melora.matching import (
     choose,
     rank_candidates,
 )
-from melora.network import ProviderError, Throttled
-from melora.providers import (
+from muse.network import ProviderError, Throttled
+from muse.providers import (
     Catalogue,
     Openverse,
     SoundCloud,
@@ -33,7 +33,7 @@ from melora.providers import (
     YouTubeMusic,
     YouTubeSearch,
 )
-from melora.stream import ActiveStream, streams
+from muse.stream import ActiveStream, streams
 
 
 class TestSources(unittest.TestCase):
@@ -66,14 +66,14 @@ class TestSources(unittest.TestCase):
             dict(row, url="http://127.0.0.1/test.wav"),
             dict(row, url=row["url"] + ".html"),
         ]
-        with patch("melora.providers.read_json", return_value={"results": [row, *bad]}):
+        with patch("muse.providers.read_json", return_value={"results": [row, *bad]}):
             hits = list(Openverse().search("Track"))
         self.assertEqual([h.song.duration for h in hits], [121])
         self.assertIsInstance(hits[0].asset, Download)
 
     def test_youtube_no_stream_or_download(self):
         row = {"title": "S", "artists": [{"name": "A"}], "videoId": "0123456789A", "duration_seconds": 123}
-        with patch("melora.providers.YTMusic") as yt:
+        with patch("muse.providers.YTMusic") as yt:
             yt.return_value.search.return_value = [row, dict(row, videoId="bad")]
             hits = list(YouTube().search("A S"))
         self.assertEqual(hits, [Hit(Recording("A", "S", 123), "0123456789A", Video("0123456789A"))])
@@ -157,8 +157,8 @@ class TestJobs(unittest.TestCase):
             }
         }
         with (
-            patch("melora.providers.read_json", return_value=response),
-            patch("melora.audio.requests.get") as get,
+            patch("muse.providers.read_json", return_value=response),
+            patch("muse.audio.requests.get") as get,
         ):
             r = get.return_value.__enter__.return_value
             r.status_code, r.headers = 200, {}
@@ -179,7 +179,7 @@ class TestJobs(unittest.TestCase):
         hit = Hit(Recording("A", "Song", 1), "one", Download("https://example.invalid", ".wav"))
         with (
             patch.object(Subsonic, "search", return_value=[hit]),
-            patch("melora.audio.requests.get") as get,
+            patch("muse.audio.requests.get") as get,
         ):
             r = get.return_value.__enter__.return_value
             r.status_code, r.headers = 429, {"Retry-After": "20"}
@@ -198,7 +198,7 @@ class TestJobs(unittest.TestCase):
         with (
             patch.object(Subsonic, "search", return_value=[hit]),
             patch.object(YouTube, "search", return_value=[self.youtube]),
-            patch("melora.audio.requests.get") as get,
+            patch("muse.audio.requests.get") as get,
             self.assertLogs(level="WARNING"),
         ):
             r = get.return_value.__enter__.return_value
@@ -257,10 +257,10 @@ class TestJobs(unittest.TestCase):
             "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
         }
         with (
-            patch("melora.providers.read_json", return_value={"results": [row]}) as lookup,
-            patch("melora.audio.requests.get") as get,
-            patch("melora.providers.time.monotonic", return_value=1) as clock,
-            patch("melora.jobs.time.time", return_value=1) as epoch,
+            patch("muse.providers.read_json", return_value={"results": [row]}) as lookup,
+            patch("muse.audio.requests.get") as get,
+            patch("muse.providers.time.monotonic", return_value=1) as clock,
+            patch("muse.jobs.time.time", return_value=1) as epoch,
         ):
             r = get.return_value.__enter__.return_value
             r.status_code, r.headers = 429, {"Retry-After": "10"}
@@ -276,7 +276,7 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(self.client.get("/api/track/1").json["meta"]["openverse"], "key")
 
     def test_stream_lookup_obeys_revocation(self):
-        from melora.providers import Jamendo
+        from muse.providers import Jamendo
 
         app.catalogue.providers["jamendo"] = Jamendo("demo")
         self.post("settings", permissions={"jamendo": True, "automatic": True})
@@ -288,7 +288,7 @@ class TestJobs(unittest.TestCase):
             "share": "https://www.jamendo.com/track/100",
         }
         with patch(
-            "melora.providers.jamendo", return_value=[(song, "https://prod-1.storage.jamendo.com/test")]
+            "muse.providers.jamendo", return_value=[(song, "https://prod-1.storage.jamendo.com/test")]
         ):
             self.assertTrue(app.jobs().work_one())
         self.assertEqual(self.client.get("/api/play/1").status_code, 302)
@@ -333,7 +333,7 @@ class TestSmartMatchingAndProviders(unittest.TestCase):
                 "thumbnail": "https://i1.sndcdn.com/artworks-1-large.jpg",
             },
         ]
-        with patch("melora.providers._ytdlp_flat_search", return_value=entries):
+        with patch("muse.providers._ytdlp_flat_search", return_value=entries):
             hits = list(SoundCloud().search("Muse Blockades"))
         self.assertEqual([h.ref for h in hits], ["2"])
         self.assertIsInstance(hits[0].asset, YtDlpAsset)
@@ -348,7 +348,7 @@ class TestSmartMatchingAndProviders(unittest.TestCase):
             "album": {"name": "Simulation Theory"},
             "thumbnails": [{"url": "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"}],
         }
-        with patch("melora.providers.YTMusic") as yt:
+        with patch("muse.providers.YTMusic") as yt:
             yt.return_value.search.return_value = [ytm_row]
             hits = list(YouTubeMusic().search("Muse Blockades"))
         self.assertEqual(len(hits), 1)
@@ -359,7 +359,7 @@ class TestSmartMatchingAndProviders(unittest.TestCase):
             {"id": "short", "uploader": "A", "title": "B", "duration": 180, "url": "https://y/short"},
             {"id": "hour", "uploader": "A", "title": "Mix", "duration": 3600, "url": "https://y/mix"},
         ]
-        with patch("melora.providers._ytdlp_flat_search", return_value=yts_rows):
+        with patch("muse.providers._ytdlp_flat_search", return_value=yts_rows):
             hits = list(YouTubeSearch().search("A B"))
         self.assertEqual([h.ref for h in hits], ["short"])
 
@@ -385,8 +385,8 @@ class TestSmartMatchingAndProviders(unittest.TestCase):
                     return {"duration": 215.4, "thumbnail": "https://i1.sndcdn.com/art-large.jpg"}
 
             with (
-                patch("melora.audio.yt_dlp.YoutubeDL", FakeYDL),
-                patch("melora.audio.audio_info", return_value={"duration": 0}),
+                patch("muse.audio.yt_dlp.YoutubeDL", FakeYDL),
+                patch("muse.audio.audio_info", return_value={"duration": 0}),
             ):
                 with download_ytdlp(root, YtDlpAsset("https://example.invalid/track"), 215) as staged:
                     self.assertEqual(staged.info["duration"], 215)
@@ -396,7 +396,7 @@ class TestSmartMatchingAndProviders(unittest.TestCase):
                 def extract_info(self, url, download=True):
                     raise DownloadError("ERROR: [youtube] Sign in to confirm you're not a bot")
 
-            with patch("melora.audio.yt_dlp.YoutubeDL", BotYDL):
+            with patch("muse.audio.yt_dlp.YoutubeDL", BotYDL):
                 with self.assertRaises(Throttled) as ctx:
                     with download_ytdlp(root, YtDlpAsset("https://music.youtube.com/watch?v=12345678901"), 0):
                         pass
@@ -430,7 +430,7 @@ class TestCoversAndHybridCache(unittest.TestCase):
         self.assertEqual(self.client.get("/api/cover/1").status_code, 404)
 
         img_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 32
-        with patch("melora.covers.requests.get") as get:
+        with patch("muse.covers.requests.get") as get:
             resp = get.return_value.__enter__.return_value
             resp.status_code = 200
             resp.headers = {"Content-Type": "image/jpeg"}
@@ -452,7 +452,7 @@ class TestCoversAndHybridCache(unittest.TestCase):
             tags = {"APIC:": FakeAPIC()}
             pictures = []
 
-        with patch("melora.covers.mutagen.File", return_value=FakeAudio()):
+        with patch("muse.covers.mutagen.File", return_value=FakeAudio()):
             emb = extract_embedded_cover(self.root, 7, self.root / "dummy.mp3")
         self.assertIsNotNone(emb)
         self.assertEqual(emb.suffix, ".png")
@@ -516,7 +516,7 @@ class TestCoversAndHybridCache(unittest.TestCase):
 
         with (
             patch.object(SoundCloud, "search", side_effect=[[hit_a], [hit_b]]),
-            patch("melora.jobs.resolve_stream_info", return_value={
+            patch("muse.jobs.resolve_stream_info", return_value={
                 "url": "https://cdn.example/a.m3u8",
                 "ext": ".m4a",
                 "protocol": "m3u8_native",
@@ -525,9 +525,9 @@ class TestCoversAndHybridCache(unittest.TestCase):
                 "cover_url": "",
                 "album": "",
             }),
-            patch("melora.stream.requests.get") as sget,
-            patch("melora.jobs.download_ytdlp", side_effect=fake_dl),
-            patch("melora.covers.save_cover_url", return_value=None),
+            patch("muse.stream.requests.get") as sget,
+            patch("muse.jobs.download_ytdlp", side_effect=fake_dl),
+            patch("muse.covers.save_cover_url", return_value=None),
         ):
             resp = sget.return_value.__enter__.return_value
             resp.status_code = 200
@@ -618,8 +618,8 @@ class TestStreamingHistoryAndGlobalSearch(unittest.TestCase):
 
         with (
             patch.object(SoundCloud, "search", return_value=[first, second]),
-            patch("melora.jobs.resolve_stream_info", side_effect=fake_resolve),
-            patch("melora.stream.requests.get", side_effect=fake_get),
+            patch("muse.jobs.resolve_stream_info", side_effect=fake_resolve),
+            patch("muse.stream.requests.get", side_effect=fake_get),
         ):
             prep = self.post("prepare/1")
             self.assertTrue(prep["ready"])
@@ -679,7 +679,7 @@ class TestStreamingHistoryAndGlobalSearch(unittest.TestCase):
             lambda s: streams.unregister(99, s),
         )
         streams.register(99, stream)
-        with patch("melora.stream.requests.get", side_effect=fake_get):
+        with patch("muse.stream.requests.get", side_effect=fake_get):
             stream.start()
             self.assertTrue(stream.wait_ready(timeout=5.0))
             self.assertFalse(stream.done)
@@ -741,9 +741,9 @@ class TestStreamingHistoryAndGlobalSearch(unittest.TestCase):
         self.assertIsNone(hysteria["inLibrary"])
 
         with (
-            patch("melora.jobs.resolve_stream_info") as resolve,
-            patch("melora.stream.requests.get") as get,
-            patch("melora.covers.save_cover_url", return_value=None),
+            patch("muse.jobs.resolve_stream_info") as resolve,
+            patch("muse.stream.requests.get") as get,
+            patch("muse.covers.save_cover_url", return_value=None),
         ):
             resolve.return_value = {
                 "url": "https://cdn.example/h.m3u8",

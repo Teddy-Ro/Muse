@@ -232,7 +232,7 @@ class Subsonic(ArtistAndTitle):
         ):
             raise ValueError("Для OpenSubsonic укажи HTTPS или локальный адрес")
         self.base = base_url.rstrip("/") + "/rest/"
-        self.params = {"apiKey": api_key, "c": "Melora", "v": "1.16.1", "f": "json"}
+        self.params = {"apiKey": api_key, "c": "Muse", "v": "1.16.1", "f": "json"}
 
     def search(self, query):
         params = dict(self.params, query=query, artistCount=0, albumCount=0, songCount=20)

@@ -91,10 +91,10 @@ python3 -m venv .venv
 ## Структура проекта
 
 - `app.py` связывает Flask, базу и фоновый обработчик. При запуске через `python app.py` работает один обработчик очереди на базу. Не запускай несколько таких процессов на одной базе.
-- `melora/matching.py` описывает запись, результаты поиска (`Download`, `YtDlpAsset`, `Stream`, `Video`), интерфейс `Provider` и строгое/умное сопоставление `choose(..., pick_best=...)`. Для нового источника реализуй `query` и `search`, зарегистрируй адаптер в `melora/providers.py` и добавь подпись в `static/sources.js`.
-- `melora/covers.py` извлекает встроенные обложки, скачивает и масштабирует обложки из источников и сохраняет их атомарно в `data/covers/` (раздача через `GET /api/cover/<id>`).
-- `melora/jobs.py` хранит задания в SQLite, сверяет разрешения, запускает фоновый поиск и single-flight загрузку по требованию (`ensure`, `POST /api/prepare/<id>`). `melora/routes.py` отвечает за HTTP и подписанные результаты выбора. Адреса скачивания и ключи остаются на сервере.
-- `melora/audio.py` проверяет входящие файлы и скачивает аудио (`download`, `download_ytdlp`), `melora/cache.py` управляет единым LRU-кешем для `cloud/` и `cache/` с промоутом лайкнутых треков в постоянное хранилище `data/files/`, `melora/network.py` обрабатывает ответы HTTP. Интерфейс поиска и предзагрузчик находятся в `static/sources.js` и `static/prefetch.js`.
+- `muse/matching.py` описывает запись, результаты поиска (`Download`, `YtDlpAsset`, `Stream`, `Video`), интерфейс `Provider` и строгое/умное сопоставление `choose(..., pick_best=...)`. Для нового источника реализуй `query` и `search`, зарегистрируй адаптер в `muse/providers.py` и добавь подпись в `static/sources.js`.
+- `muse/covers.py` извлекает встроенные обложки, скачивает и масштабирует обложки из источников и сохраняет их атомарно в `data/covers/` (раздача через `GET /api/cover/<id>`).
+- `muse/jobs.py` хранит задания в SQLite, сверяет разрешения, запускает фоновый поиск и single-flight загрузку по требованию (`ensure`, `POST /api/prepare/<id>`). `muse/routes.py` отвечает за HTTP и подписанные результаты выбора. Адреса скачивания и ключи остаются на сервере.
+- `muse/audio.py` проверяет входящие файлы и скачивает аудио (`download`, `download_ytdlp`), `muse/cache.py` управляет единым LRU-кешем для `cloud/` и `cache/` с промоутом лайкнутых треков в постоянное хранилище `data/files/`, `muse/network.py` обрабатывает ответы HTTP. Интерфейс поиска и предзагрузчик находятся в `static/sources.js` и `static/prefetch.js`.
 
 ## Проверки
 

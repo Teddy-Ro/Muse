@@ -1,6 +1,6 @@
 """Shared HTTP checks for provider requests and file transfers."""
 
-HEADERS = {"User-Agent": "Melora/1.0 (personal music library)"}
+HEADERS = {"User-Agent": "Muse/1.0 (personal music library)"}
 
 
 class ProviderError(ValueError):

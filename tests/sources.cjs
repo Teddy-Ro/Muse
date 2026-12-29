@@ -85,7 +85,7 @@ async function check(page) {
 }
 
 ;(async () => {
-  const root = mkdtempSync(join(tmpdir(), 'melora-sources-'))
+  const root = mkdtempSync(join(tmpdir(), 'muse-sources-'))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const app = spawn('.venv/bin/python', ['app.py'], {
