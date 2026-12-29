@@ -882,6 +882,18 @@ def event():
             reward = 0.5 + (reward - 0.5) * 0.5
         if reward is not None and c["auto"] and c["feedback"] and f:
             version(learn(get("weights", WEIGHTS), f, reward), act)
+        raw_src = d.get("source")
+        clean_src = None
+        if isinstance(raw_src, dict):
+            src_type = str(raw_src.get("type") or "").strip()[:32]
+            src_name = str(raw_src.get("name") or "").strip()[:120]
+            if src_type and src_name:
+                clean_src = {"type": src_type, "name": src_name}
+                if raw_src.get("id") is not None:
+                    clean_src["id"] = str(raw_src["id"])[:120]
+        details = dict(f)
+        if clean_src:
+            details["_source"] = clean_src
         if act == "play":
             db().execute("update tracks set last=? where id=?", (now, i))
             prev = db().execute(
@@ -890,12 +902,12 @@ def event():
             if prev is None or prev["tid"] != i or now - prev["at"] > 15:
                 db().execute(
                     "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
-                    (i, act, now, reward, json.dumps(f)),
+                    (i, act, now, reward, json.dumps(details)),
                 )
         elif act not in ("progress", "leave"):
             db().execute(
                 "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
-                (i, act, now, reward, json.dumps(f)),
+                (i, act, now, reward, json.dumps(details)),
             )
     return jsonify(track=public(track(i)), learned=get("weights", WEIGHTS))
 
@@ -909,7 +921,7 @@ def history():
     offset = max(0, int(request.args.get("offset", 0)))
     limit = max(1, min(100, int(request.args.get("limit", 50))))
     raw = con.execute(
-        """select e.tid,e.action,e.at from events e
+        """select e.tid,e.action,e.at,e.details from events e
            join tracks t on t.id=e.tid
            where e.action in ('play','finish','repeat','skip')
            order by e.id desc limit 1000"""
@@ -917,18 +929,27 @@ def history():
     entries = []
     for row in raw:
         tid, action, at = row["tid"], row["action"], row["at"]
+        try:
+            src = json.loads(row["details"] or "{}").get("_source")
+        except (ValueError, AttributeError):
+            src = None
         if entries and entries[-1]["tid"] == tid and abs(entries[-1]["at"] - at) <= 600:
             if _HISTORY_PRIORITY.get(action, 0) > _HISTORY_PRIORITY.get(entries[-1]["action"], 0):
                 entries[-1]["action"] = action
+            if src and not entries[-1].get("source"):
+                entries[-1]["source"] = src
             continue
-        entries.append({"tid": tid, "action": action, "at": at})
+        entries.append({"tid": tid, "action": action, "at": at, "source": src})
     if not entries:
         fallback = con.execute(
             "select * from tracks where last>0 order by last desc limit ? offset ?",
             (limit + 1, offset),
         ).fetchall()
         return jsonify(
-            rows=[{"track": public(t), "at": t["last"], "action": "play"} for t in fallback[:limit]],
+            rows=[
+                {"track": public(t), "at": t["last"], "action": "play", "source": None}
+                for t in fallback[:limit]
+            ],
             more=len(fallback) > limit,
         )
     page_items = entries[offset : offset + limit]
@@ -937,7 +958,14 @@ def history():
     for item in page_items:
         t = con.execute("select * from tracks where id=?", (item["tid"],)).fetchone()
         if t:
-            rows.append({"track": public(t), "at": item["at"], "action": item["action"]})
+            rows.append(
+                {
+                    "track": public(t),
+                    "at": item["at"],
+                    "action": item["action"],
+                    "source": item.get("source"),
+                }
+            )
     return jsonify(rows=rows, more=more)
 
 
@@ -974,6 +1002,8 @@ def analysis():
         "select action,reward,details from events where reward is not null order by id desc limit 5000"
     ):
         for k, v in json.loads(f).items():
+            if k not in stats:
+                continue
             stats[k]["count"] += 1
             stats[k]["likes"] += int(action == "like")
             stats[k]["skips"] += int(action == "skip")

@@ -701,13 +701,16 @@ class TestStreamingHistoryAndGlobalSearch(unittest.TestCase):
         t1 = self.client.get("/api/track/1").json
         self.assertEqual(t1["storage"], "file")
 
-        self.post("event", id=1, action="play")
+        self.post("event", id=1, action="play", source={"type": "playlist", "name": "Mix"})
         self.post("event", id=1, action="finish", fraction=1.0)
-        self.post("event", id=2, action="play")
+        self.post("event", id=2, action="play", source={"type": "search", "name": "Search"})
         hist = self.client.get("/api/history").json
         self.assertEqual([row["track"]["id"] for row in hist["rows"]], [2, 1])
         self.assertEqual(hist["rows"][0]["action"], "play")
+        self.assertEqual(hist["rows"][0]["source"], {"type": "search", "name": "Search"})
         self.assertEqual(hist["rows"][1]["action"], "finish")
+        self.assertEqual(hist["rows"][1]["source"], {"type": "playlist", "name": "Mix"})
+        self.assertEqual(self.client.get("/api/analysis").status_code, 200)
 
     def test_global_search_and_instant_play(self):
         self.post("settings", permissions={"soundcloud": True, "ytmusic": True})
