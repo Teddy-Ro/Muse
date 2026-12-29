@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>F · Flow — версии дизайна</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #10100f;
+      color: #f0efea;
+      font:
+        13px/1.4 -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        Arial,
+        sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    header {
+      justify-content: space-between;
+      padding: 8px 16px;
+      border-bottom: 1px solid #222220;
+      background: #080807;
+      gap: 10px;
+    }
+    .meta {
+      color: #8c8b86;
+      font-size: 13px;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .meta svg {
+      height: 22px;
+      width: auto;
+      color: #f4f3ef;
+      display: block;
+    }
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: #141413;
+      border: 1px solid #252523;
+    }
+    button,
+    a {
+      cursor: pointer;
+      font: inherit;
+      border: 0;
+      color: #a4a39e;
+      background: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      text-decoration: none;
+      white-space: nowrap;
+      transition:
+        background 0.14s,
+        color 0.14s;
+    }
+    button:hover,
+    a:hover {
+      color: #fff;
+    }
+    button[aria-pressed='true'] {
+      background: #f2f1ec;
+      color: #0b0b0a;
+      font-weight: 600;
+    }
+    .mode-seg button[aria-pressed='true'] {
+      background: #272724;
+      color: #f4f3ef;
+    }
+    main {
+      display: grid;
+      place-items: center;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      background: #10100f;
+    }
+    iframe {
+      border: 0;
+      width: 100%;
+      height: 100%;
+      background: #060606;
+    }
+    .phone iframe {
+      width: min(390px, 100%);
+      height: min(844px, 100% - 20px);
+      border-radius: 34px;
+      box-shadow:
+        0 0 0 6px #070707,
+        0 0 0 7px #2c2c2a,
+        0 18px 50px #000a;
+    }
+    @media (max-width: 780px) {
+      .meta span,
+      nav:last-child {
+        display: none;
+      }
+      header {
+        justify-content: center;
+      }
+    }
+  </style>
+  <header>
+    <div class="meta">
+      <svg viewBox="0 0 64 56" fill="none" aria-label="F">
+        <path
+          d="M23.5 23.8C17.2 26.8 11.4 23.8 12.2 17.4C13.1 10.2 21.8 6.4 33.4 8.2C42.2 9.6 49.8 13.4 55.6 10.6C57.6 9.6 58.6 7.8 57.8 6.2"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+        />
+        <path
+          d="M39.8 11.8C34.2 14.5 31.1 20.6 28.4 28.4C25.9 35.8 23.6 43.2 17.8 46.8C12.2 50.2 5.4 47.9 5.6 42.1C5.8 37.3 10.8 34.4 15.6 35.8C18.6 36.7 19.6 39.6 17.6 41.8"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+        />
+        <path
+          d="M37.4 13.4C33.8 17.6 31.3 23.4 29.1 29.8C27.2 35.4 25.1 40.9 21.6 44.5"
+          stroke="currentColor"
+          stroke-width="4.2"
+          stroke-linecap="round"
+        />
+        <path
+          d="M18.8 30.8C22.4 26.2 28.4 25.4 34.4 27.1C38.8 28.3 43.2 27.6 45.4 23.8"
+          stroke="currentColor"
+          stroke-width="2.1"
+          stroke-linecap="round"
+        />
+      </svg>
+      <span>4 версии</span>
+    </div>
+    <nav class="seg" aria-label="Версии дизайна">
+      <button data-ver="v1-noir" aria-pressed="true">01 Noir</button>
+      <button data-ver="v1-noir-blur">01 Noir · Blur</button>
+      <button data-ver="v2-lumen">02 Lumen</button>
+      <button data-ver="v3-studio">03 Studio</button>
+    </nav>
+    <nav>
+      <div class="seg mode-seg">
+        <button id="desk" aria-pressed="true">Десктоп</button>
+        <button id="phone" aria-pressed="false">Телефон</button>
+      </div>
+      <a id="open" href="v1-noir/index.html" target="_blank" rel="noopener">Открыть ↗</a>
+    </nav>
+  </header>
+  <main><iframe src="v1-noir/index.html" title="Просмотр версий дизайна"></iframe></main>
+  <script>
+    const frame = document.querySelector('iframe')
+    const verBtns = [...document.querySelectorAll('nav[aria-label] button')]
+    const desk = document.querySelector('#desk')
+    const phone = document.querySelector('#phone')
+    const open = document.querySelector('#open')
+    const valid = new Set(verBtns.map((b) => b.dataset.ver))
+
+    function show() {
+      const h = location.hash.slice(1)
+      const v = valid.has(h) ? h : 'v1-noir'
+      verBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.ver === v))
+      const url = v + '/index.html'
+      frame.src = url
+      open.href = url
+    }
+
+    verBtns.forEach((b) => {
+      b.onclick = () => {
+        location.hash = b.dataset.ver
+      }
+    })
+
+    function setPhone(on) {
+      frame.parentElement.classList.toggle('phone', on)
+      phone.setAttribute('aria-pressed', on)
+      desk.setAttribute('aria-pressed', !on)
+    }
+    desk.onclick = () => setPhone(false)
+    phone.onclick = () => setPhone(true)
+
+    window.addEventListener('hashchange', show)
+    show()
+  </script>
+</html>

@@ -164,6 +164,37 @@ class TestApp(unittest.TestCase):
                     self.assertEqual(r.status_code, 200)
             self.assertEqual([x.name for x in (app.DATA / "cache").iterdir()], ["1.wav"])
 
+    def test_prefetch_settings(self):
+        self.assertEqual(self.client.get("/api/state").json["prefetch"], 5)
+        self.assertEqual(self.post("settings", prefetch=30)["prefetch"], 30)
+        self.assertEqual(self.post("settings", cfg={}, preset="Test")["prefetch"], 30)
+        for invalid in [-1, 31, 2.5, True, "5"]:
+            r = self.client.post("/api/settings", json={"prefetch": invalid}, headers={"X-Wave": "1"})
+            self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get("/api/state").json["prefetch"], 30)
+
+    def test_prefetch_window_and_eviction(self):
+        p = app.DATA / "mount"
+        p.mkdir()
+        for name in ["A - A", "B - B", "C - C"]:
+            (p / (name + ".wav")).write_bytes(wav().getvalue())
+        with patch.multiple(app, CLOUD=str(p), LIMIT=33000):
+            self.post("scan")
+            self.post("settings", prefetch=0)
+            self.assertFalse(self.post("prefetch", current=1, queue=[2])["cached"])
+            self.post("settings", prefetch=1)
+            self.assertFalse(self.post("prefetch", current=1, queue=[2, 3])["cached"])
+            self.assertFalse(list((app.DATA / "cache").iterdir()))
+            with self.client.get("/api/play/1") as r:
+                self.assertEqual(r.status_code, 200)
+            self.assertTrue(self.post("prefetch", current=1, queue=[2])["cached"])
+            self.post("settings", prefetch=2)
+            self.assertFalse(self.post("prefetch", current=1, queue=[2, 3])["cached"])
+            self.assertEqual({x.name for x in (app.DATA / "cache").iterdir()}, {"1.wav", "2.wav"})
+            self.assertTrue(self.post("prefetch", current=2, queue=[3])["cached"])
+            self.assertEqual({x.name for x in (app.DATA / "cache").iterdir()}, {"2.wav", "3.wav"})
+            self.assertFalse(any(t["plays"] for t in self.rows(audio=True)))
+
     def test_privacy_and_provider(self):
         with patch("app.related") as call:
             r = self.client.post(
@@ -221,7 +252,7 @@ class TestApp(unittest.TestCase):
     def test_artists_spacing(self):
         self.post("import", text="A — First\nA — Second\nB — Third")
         r = self.rows(spacing=1)
-        self.assertTrue(all(a["artist"] != b["artist"] for a, b in zip(r, r[1:])))
+        self.assertTrue(all(a["artist"] != b["artist"] for a, b in zip(r, r[1:], strict=False)))
 
     def test_resume(self):
         for name in ("A - A.wav", "B - B.wav"):
@@ -325,3 +356,73 @@ class TestApp(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("2", r.json["error"])
         self.assertEqual(self.client.get("/api/state").json["stats"]["total"], 0)
+
+    def test_artists_albums_and_album_filter(self):
+        records = [
+            dict(artist="Muse", title="One", album="Origin", year=2001),
+            dict(artist="Muse", title="Two", album="Origin", year=2001),
+            dict(artist="Muse", title="Three", album="   "),
+            dict(artist="Кино", title="Звезда", album="Звезда по имени Солнце", year=1989),
+            dict(artist="Beta", title="Solo"),
+        ]
+        self.post("import", text=json.dumps(records))
+        cover_file = app.DATA / "covers" / "2.jpg"
+        cover_file.write_bytes(b"img")
+
+        artists = self.client.get("/api/artists?limit=2&offset=0").json
+        self.assertTrue(artists["more"])
+        self.assertEqual([r["name"] for r in artists["rows"]], ["Muse", "Beta"])
+        self.assertEqual(artists["rows"][0]["count"], 3)
+        self.assertEqual(artists["rows"][0]["cover"], "/api/cover/2")
+
+        artists_page2 = self.client.get("/api/artists?limit=2&offset=2").json
+        self.assertFalse(artists_page2["more"])
+        self.assertEqual([r["name"] for r in artists_page2["rows"]], ["Кино"])
+
+        artists_q = self.client.get("/api/artists?q=кин").json
+        self.assertEqual([r["name"] for r in artists_q["rows"]], ["Кино"])
+
+        albums = self.client.get("/api/albums?limit=1&offset=0").json
+        self.assertTrue(albums["more"])
+        self.assertEqual(albums["rows"][0]["name"], "Origin")
+        self.assertEqual(albums["rows"][0]["artist"], "Muse")
+        self.assertEqual(albums["rows"][0]["year"], 2001)
+        self.assertEqual(albums["rows"][0]["count"], 2)
+        self.assertEqual(albums["rows"][0]["cover"], "/api/cover/2")
+
+        albums_all = self.client.get("/api/albums").json
+        self.assertFalse(albums_all["more"])
+        self.assertEqual(len(albums_all["rows"]), 2)
+
+        albums_cyr = self.client.get("/api/albums?q=солнце").json
+        self.assertEqual([r["name"] for r in albums_cyr["rows"]], ["Звезда по имени Солнце"])
+
+        origin = self.client.get("/api/tracks?artist=Muse&album=Origin&limit=1&offset=0").json
+        self.assertTrue(origin["more"])
+        self.assertEqual(len(origin["rows"]), 1)
+        self.assertEqual(origin["rows"][0]["meta"]["album"], "Origin")
+
+        origin_all = self.client.get("/api/tracks?artist=Muse&album=Origin").json
+        self.assertFalse(origin_all["more"])
+        self.assertEqual({t["title"] for t in origin_all["rows"]}, {"One", "Two"})
+
+        self.post("event", id=1, action="like")
+        liked_artists = self.client.get("/api/artists?liked=1").json
+        self.assertEqual([r["name"] for r in liked_artists["rows"]], ["Muse"])
+        self.assertEqual(liked_artists["rows"][0]["count"], 1)
+
+        liked_albums = self.client.get("/api/albums?liked=1").json
+        self.assertEqual([r["name"] for r in liked_albums["rows"]], ["Origin"])
+        self.assertEqual(liked_albums["rows"][0]["count"], 1)
+
+        wave_liked = self.rows(source="liked")
+        self.assertTrue(len(wave_liked) >= 1)
+        seeds_liked = self.post("seeds", cfg={"source": "liked"})["seeds"]
+        self.assertEqual([s["id"] for s in seeds_liked], [1])
+
+        p1 = self.post("list", name="First List")["pid"]
+        p2 = self.post("list", name="Second List")["pid"]
+        self.post("list", pid=p1, id=1)
+        ordered = self.client.get("/api/state").json["lists"]
+        self.assertEqual(ordered[0]["id"], p1)
+        self.assertEqual(ordered[1]["id"], p2)

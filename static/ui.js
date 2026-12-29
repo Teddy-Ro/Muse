@@ -1,119 +1,215 @@
+import { createSources, sourceShortLabels } from './sources.js'
+import { createPrefetcher } from './prefetch.js'
 import { coverage, installSession, seek } from './playback.js'
-import { artwork } from './art.js'
-const $ = (s) => document.querySelector(s),
-  $$ = (s) => [...document.querySelectorAll(s)]
-const audio = $('#audio'),
-  sheet = $('#sheet'),
-  note = $('#note')
+import { createPopover } from './popover.js'
+
+const $ = (s) => document.querySelector(s)
+const $$ = (s) => [...document.querySelectorAll(s)]
+const audio = $('#audio')
+const sheet = $('#sheet')
+const note = $('#note')
+const ambientEl = $('#ambient')
+const popover = createPopover($('#ctxMenu'))
+
 const e = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
     (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
   )
 const icon = (name, cls = '') =>
-  `<svg aria-hidden="true" class="${cls}"><use href="/static/icons.svg#${name}"/></svg>`
+  `<svg class="i ${name} ${cls}" aria-hidden="true"><use href="/static/icons.svg#${name}"/></svg>`
 const btn = (act, ic, text = '', cls = '', id = '', title = '') =>
   `<button data-act="${act}" data-id="${e(id)}" class="${cls}" ${title ? 'title="' + e(title) + '" aria-label="' + e(title) + '"' : ''}>${ic ? icon(ic) : ''}${text}</button>`
-const ib = (act, ic, title, id = '', cls = '') => btn(act, ic, '', 'plain circle ' + cls, id, title)
-const pages = {
-  home: ['audio-lines', 'Слушать'],
-  find: ['compass', 'Находки'],
-  library: ['library', 'Коллекция'],
-  analytics: ['chart-no-axes-column', 'Аналитика'],
-  settings: ['settings-2', 'Настройки'],
+const ib = (act, ic, title, id = '', cls = '') => btn(act, ic, '', 'icon-btn ' + cls, id, title)
+const fmtTime = (s) =>
+  !Number.isFinite(s) ? '0:00' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
+const pad2 = (n) => String(n).padStart(2, '0')
+const titleOf = (t) => t.artist + ' — ' + t.title
+const coverStyle = (url) => (url ? `--cover-img:url('${e(url)}')` : '')
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
+const sourceIcon = (k) =>
+  k === 'liked'
+    ? 'heart'
+    : k === 'list'
+      ? 'list-music'
+      : k === 'artist'
+        ? 'mic'
+        : k === 'track'
+          ? 'music-2'
+          : 'layers'
+
+function brandMark() {
+  return `<span class="brand-mark" aria-label="Muse"><svg class="mark-svg" viewBox="0 0 64 56" fill="none" aria-hidden="true">
+    <path d="M23.5 23.8C17.2 26.8 11.4 23.8 12.2 17.4C13.1 10.2 21.8 6.4 33.4 8.2C42.2 9.6 49.8 13.4 55.6 10.6C57.6 9.6 58.6 7.8 57.8 6.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M39.8 11.8C34.2 14.5 31.1 20.6 28.4 28.4C25.9 35.8 23.6 43.2 17.8 46.8C12.2 50.2 5.4 47.9 5.6 42.1C5.8 37.3 10.8 34.4 15.6 35.8C18.6 36.7 19.6 39.6 17.6 41.8" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+    <path d="M37.4 13.4C33.8 17.6 31.3 23.4 29.1 29.8C27.2 35.4 25.1 40.9 21.6 44.5" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M18.8 30.8C22.4 26.2 28.4 25.4 34.4 27.1C38.8 28.3 43.2 27.6 45.4 23.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg></span>`
 }
+
+const navItems = [
+  ['listen', 'audio-lines', 'Listen'],
+  ['flow', 'compass', 'Flow'],
+  ['library', 'library', 'Library'],
+  ['history', 'history', 'History'],
+]
+
 const modes = {
-  mix: [
-    'Моя волна',
-    'Любимое и новое',
-    'Знакомые треки и новые находки в твоём вкусе',
-    'audio-lines',
-    '#b8a5ff',
-    '#46318a',
-  ],
-  new: ['Открытия', 'Только незнакомое', 'Музыка, которую ты ещё не слушал', 'compass', '#64e7cf', '#194d56'],
-  forgotten: [
-    'Забытое',
-    'Из старых лайков',
-    'Избранное, которое давно не звучало',
-    'history',
-    '#ffb580',
-    '#662f33',
-  ],
-  venture: [
-    'Эксперимент',
-    'Смелее привычного',
-    'Больше неожиданных артистов и жанров',
-    'orbit',
-    '#f795cf',
-    '#6e235f',
-  ],
+  mix: ['Flow', 'Favorites and fresh picks tuned to your taste', 'audio-lines'],
+  new: ['Discover', 'Unfamiliar music close to your taste', 'compass'],
+  forgotten: ['Forgotten', 'Older likes you have not heard in a while', 'history'],
+  venture: ['Explore', 'Step beyond your usual artists, eras, and genres', 'orbit'],
 }
+
 const models = {
-  taste: 'Личный вкус',
-  sound: 'Звучание',
+  taste: 'Personal taste',
+  sound: 'Audio profile',
   related: 'ListenBrainz',
-  lists: 'Плейлисты',
-  session: 'Текущая сессия',
-  mood: 'Фильтры и настроение',
-  social: 'Похожие слушатели',
+  lists: 'Playlists',
+  session: 'Current session',
+  mood: 'Filters & mood',
+  social: 'Similar listeners',
 }
+
 const actions = {
-  like: 'Нравится',
-  unlike: 'Убрать лайк',
-  dislike: 'Не нравится',
-  more: 'Больше такого',
-  less: 'Меньше такого',
-  later: 'Не в настроение',
-  known: 'Уже знаю',
-  report: 'Подозрение на ИИ',
-  unreport: 'Снять подозрение',
-  restore: 'Вернуть в волну',
-  finish: 'Дослушано',
-  skip: 'Пропущено',
-  repeat: 'Повтор',
+  like: 'Like',
+  unlike: 'Remove like',
+  dislike: 'Dislike',
+  more: 'More like this',
+  less: 'Less like this',
+  later: 'Not the mood',
+  known: 'Already know',
+  report: 'Suspected AI',
+  unreport: 'Clear AI flag',
+  restore: 'Restore to Flow',
+  finish: 'Finished',
+  skip: 'Skipped',
+  repeat: 'Repeated',
 }
+
 const sources = {
-  all: 'Вся коллекция',
-  recent: 'Недавнее',
-  track: 'Трек',
-  artist: 'Исполнитель',
-  list: 'Плейлист',
+  all: 'Entire library',
+  liked: 'Favorites',
+  recent: 'Recent',
+  track: 'Track',
+  artist: 'Artist',
+  list: 'Playlist',
 }
-let state,
-  c,
-  page = 'home',
-  kind = '',
-  pid = '',
-  query = '',
-  timer,
-  current = null,
-  queue = [],
-  past = [],
-  context = [],
-  waveMode = false
-let entries = [],
-  findings = [],
-  lookup = new Map(),
-  more = false,
-  gen = 0,
-  trackTimer,
-  saveDelay
+
+const scales = {
+  novelty: 'Unfamiliar music',
+  similarity: 'Sound similarity',
+  explore: 'Exploration',
+  recent: 'Recent influence',
+  popularity: 'Popularity',
+  energy: 'Energy',
+  valence: 'Mood',
+  familiar: 'Familiarity after play',
+  ai: 'AI suspicion threshold',
+  likeBoost: 'Like weight',
+  skipPenalty: 'Skip penalty',
+  dislikePenalty: 'Dislike penalty',
+  repeatBoost: 'Repeat boost',
+  sessionBoost: 'Session influence',
+}
+
+const VOCAL_OPTIONS = [
+  ['', 'Any'],
+  ['Мужской', 'Male'],
+  ['Женский', 'Female'],
+  ['Инструментал', 'Instrumental'],
+]
+
+let state
+let c
+let page = 'listen'
+let libTab = 'playlists' // 'playlists' | 'albums' | 'artists' | 'tracks'
+let libLikedOnly = true
+let kind = 'liked'
+let pid = ''
+let activeAlbum = null // { name, artist, year, cover, count }
+let activeArtist = null // { name, cover, count }
+let query = ''
+let searchQuery = ''
+let searchTab = 'library' // 'library' | 'online'
+let searchRows = []
+let searchMore = false
+let onlineRows = []
+let onlineRendered = 0
+let onlineError = ''
+let onlineLoading = false
+let albumCards = []
+let artistCards = []
+let historyRows = []
+let historyMore = false
+let historyFilter = 'all'
+let settingsTab = 'general' // 'general' | 'analytics'
+let analysisData = null
+let sidePlTab = 'pinned' // 'pinned' | 'recent'
+let playContext = { type: 'flow', name: 'Flow', id: null }
+
+let current = null
+let queue = []
+let past = []
+let context = []
+let waveMode = false
+let entries = []
+let lookup = new Map()
+let more = false
+let gen = 0
+let playGen = 0
+let playLogged = false
 let offset = 0
+let timer
+let trackTimer = 0
+let saveDelay
+let draft
+let scrollObserver = null
+let loadingMore = false
+let searchSeq = 0
+
+const preparingIds = new Set()
+const failedIds = new Set()
+const streamingPolls = new Map()
+const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '')
+
+const loadLS = (k, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(k)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+const saveLS = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v))
+  } catch {
+    /* Storage unavailable. */
+  }
+}
+
+let searchHistory = loadLS('f_search_hist', [])
+let pinnedLists = new Set(loadLS('f_pinned_lists', []))
+let recentLists = loadLS('f_recent_lists', [])
+let recentListTimes = loadLS('f_recent_list_times', {})
+
 function toast(msg) {
   clearTimeout(timer)
   ;(sheet.open ? sheet : document.body).append(note)
   note.hidden = false
   note.textContent = msg
-  timer = setTimeout(() => (note.hidden = true), 3700)
+  timer = setTimeout(() => (note.hidden = true), 3400)
 }
+
 function modal(title, html, footer = '') {
+  popover.close()
   document.body.append(note)
   note.hidden = true
-  sheet.innerHTML = `<div class="dhead spread"><h2 class="ellipsis">${e(title)}</h2>${ib('close', 'x', 'Закрыть')}</div><div class="dbody">${html}</div>${footer ? '<div class="dfoot spread">' + footer + '</div>' : ''}`
+  sheet.innerHTML = `<div class="dhead"><h2 class="ellipsis">${e(title)}</h2>${ib('close', 'x', 'Close')}</div><div class="dbody">${html}</div>${footer ? '<div class="dfoot">' + footer + '</div>' : ''}`
   if (!sheet.open) sheet.showModal()
   sheet.scrollTop = 0
 }
+
 async function api(path, body) {
   const upload = body instanceof FormData
   const r = await fetch(
@@ -128,22 +224,25 @@ async function api(path, body) {
         },
   )
   if (!r.headers.get('content-type')?.includes('application/json'))
-    throw Error('Сервер не ответил · ' + r.status)
+    throw Error('Server did not respond · ' + r.status)
   const j = await r.json()
   if (!r.ok) {
     if (r.status === 401) login()
-    throw Error(j.error || 'Ошибка сервера')
+    throw Error(j.error || 'Server error')
   }
   return j
 }
+
 const run = (fn) =>
   Promise.resolve()
     .then(fn)
     .catch((err) => toast(err.message))
+
 function login() {
   modal(
-    'Фаза',
-    `<form id="login" class="stack"><label>Пароль<input type="password" required id="pass" autocomplete="current-password"></label><button class="primary">Войти</button></form>`,
+    'Sign in to Muse',
+    `<div class="stack" style="align-items:center;padding:8px 0">${brandMark()}</div>
+    <form id="login" class="stack"><label class="field">Password<input type="password" required id="pass" autocomplete="current-password"></label><button class="primary" style="width:100%">Sign in</button></form>`,
   )
   $('.dhead button').hidden = true
   $('#login').onsubmit = (evt) => {
@@ -155,40 +254,88 @@ function login() {
     })
   }
 }
+
 const remember = (rows) => rows.forEach((t) => lookup.set(t.id, t))
-const title = (t) => t.artist + ' — ' + t.title
-const time = (s) =>
-  !Number.isFinite(s) ? '0:00' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
-function hue(t) {
-  return Array.from(t.artist + t.title).reduce((s, x) => (s * 31 + x.charCodeAt(0)) & 65535, 0) % 360
+
+function disconnectScroll() {
+  if (scrollObserver) {
+    scrollObserver.disconnect()
+    scrollObserver = null
+  }
+  loadingMore = false
 }
-function cover(t, action = 'pick') {
-  return `<button class="cover" style="--h:${hue(t)}" data-act="${action}" data-id="${t.id}" aria-label="${e(title(t))}">${icon(!t.playable ? 'music-2' : t.id === current?.id && !audio.paused ? 'audio-lines' : 'play')}</button>`
+
+function sentinelHtml(hasMore) {
+  return hasMore ? `<div class="scroll-sentinel" data-sentinel>${icon('loader', 'spin')}<span>Loading…</span></div>` : ''
 }
-function rows(tracks) {
-  return tracks
-    .map(
-      (t) => `<div class="track ${t.id === current?.id ? 'current' : ''}" data-track="${t.id}">${cover(t)}
-   <button class="textbtn grow" data-act="pick" data-id="${t.id}"><b class="ellipsis">${e(t.title)}</b><small class="ellipsis">${e(t.artist)}${!t.playable ? ' · Без аудио' : ''}</small></button>
-   ${t.why ? btn('why', '', t.why.score.toFixed(2), 'plain mini desktop', t.id, 'Почему этот трек?') : ''}
-   <span class="badge">${t.meta.duration ? time(t.meta.duration) : ''}</span>
-   ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Убрать лайк' : 'Нравится', t.id, t.liked ? 'hot' : '')}
-   ${ib('menu', 'ellipsis', 'Ещё', t.id)}</div>`,
-    )
-    .join('')
-}
-function nav() {
-  const links = Object.entries(pages).map(([k, [ic, txt]]) =>
-    btn('go', ic, txt, page === k ? 'active' : '', k),
+
+function attachInfiniteScroll(onLoadMore) {
+  disconnectScroll()
+  const el = $('[data-sentinel]')
+  if (!el) return
+  el.innerHTML = ''
+  scrollObserver = new IntersectionObserver(
+    (items) => {
+      if (!items.some((x) => x.isIntersecting) || loadingMore) return
+      loadingMore = true
+      el.innerHTML = `${icon('loader', 'spin')}<span>Loading…</span>`
+      run(async () => {
+        try {
+          await onLoadMore()
+        } finally {
+          loadingMore = false
+        }
+      })
+    },
+    { rootMargin: '320px 0px' },
   )
-  $('#side').innerHTML =
-    `<div class="brand"><img src="/static/mark.svg" alt="">Фаза</div><nav>${links.slice(0, 4).join('')}</nav>
-   <div class="sidelist"><div class="spread"><b>Плейлисты</b>${ib('newlist', 'plus', 'Новый плейлист')}</div>
-   <nav>${btn('likes', 'heart', 'Любимое')}${state.lists.map((l) => btn('list', 'list-music', '<span class="ellipsis">' + e(l.name) + '</span>', '', l.id)).join('')}</nav></div>
-   <nav class="sidebottom">${btn('import', 'plus', 'Добавить музыку', 'add tinted')}${links[4]}</nav>`
-  $('#head').innerHTML =
-    `<h1>${pages[page][1]}</h1><div class="row">${btn('search', 'search', '<span class="desktop">Поиск по коллекции</span>', 'search', '', 'Поиск')}${ib('import', 'plus', 'Добавить музыку', '', 'mobile')}${ib('tune', 'sliders-horizontal', 'Настроить волну', '', 'desktop')}</div>`
+  scrollObserver.observe(el)
 }
+
+function availState(t) {
+  if (preparingIds.has(t.id) || t.storage === 'streaming') return 'loading'
+  if (failedIds.has(t.id)) return 'failed'
+  if (t.storage === 'file' || t.storage === 'cache') return 'device'
+  if (t.storage === 'cloud' || t.storage === 'stream' || t.playable) return 'server'
+  return 'missing'
+}
+
+function availIcon(t, clickable = true) {
+  const st = availState(t)
+  if (st === 'loading') {
+    return `<span class="avail loading" title="Downloading…"><svg viewBox="0 0 16 16" fill="none" class="spin"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="22 14" stroke-linecap="round"/></svg></span>`
+  }
+  if (st === 'device') {
+    return `<span class="avail device" title="Cached on device"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#f4f3ef" stroke-width="1.45"/><path d="M5.4 8.2L7.1 9.9L10.8 6.2" stroke="#f4f3ef" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
+  }
+  if (st === 'server') {
+    return `<span class="avail server" title="Available on server"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#f4f3ef" stroke-width="1.45"/></svg></span>`
+  }
+  if (st === 'failed') {
+    const inner = `<svg viewBox="0 0 16 16" fill="none"><path d="M4.6 4.6L11.4 11.4M11.4 4.6L4.6 11.4" stroke="#b55b5b" stroke-width="1.6" stroke-linecap="round"/></svg>`
+    return clickable
+      ? `<button class="avail failed avail-btn" data-act="prepare" data-id="${t.id}" title="Download failed — retry" aria-label="Retry download">${inner}</button>`
+      : `<span class="avail failed" title="Download failed">${inner}</span>`
+  }
+  const dlSvg = `<svg viewBox="0 0 16 16" fill="none"><path d="M8 2.8v7.6M5 7.6L8 10.6l3-3M3.2 13.2h9.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  return clickable
+    ? `<button class="avail missing avail-btn" data-act="prepare" data-id="${t.id}" title="Download track" aria-label="Download track">${dlSvg}</button>`
+    : `<span class="avail missing" title="Not downloaded">${dlSvg}</span>`
+}
+
+function coverEl(t, opts = {}) {
+  const { interactive = false, currentTrackFlag = false } = opts
+  const loading = preparingIds.has(t.id) || t.storage === 'streaming'
+  const cls = ['cover', !t.cover ? 'no-cover' : ''].filter(Boolean).join(' ')
+  const overlay = interactive
+    ? `<span class="cover-overlay ${loading ? 'is-loading' : ''}">${icon(
+        loading ? 'loader' : !t.playable ? 'music-2' : currentTrackFlag && !audio.paused ? 'audio-lines' : 'play',
+        loading ? 'spin' : '',
+      )}</span>`
+    : ''
+  return `<span class="${cls}" style="${coverStyle(t.cover)}">${!t.cover ? icon('music-2') : ''}${overlay}</span>`
+}
+
 function sourceName() {
   return (
     {
@@ -198,666 +345,1294 @@ function sourceName() {
     }[c.source] || sources[c.source]
   )
 }
-function empty(ic, a, b, buttons = '') {
-  return `<div class="empty">${icon(ic)}<div class="grow"><h3>${a}</h3><p>${b}</p></div>${buttons}</div>`
-}
-function home() {
-  const [name, , sub, , , tone] = modes[c.mode]
-  $('#view').innerHTML = `<section class="hero" style="--tone:${tone}">
-   <img alt="" src="${artwork(Object.keys(modes).indexOf(c.mode))}">
-   ${btn('source', 'layers', '<span class="ellipsis">' + e(sourceName()) + '</span>' + icon('chevron-down'), 'source')}
-   <h2>${name}</h2><p>${sub}</p>
-   <div class="row controls">${btn('launch', 'play', 'Запустить волну', 'white big')}${btn('tune', 'sliders-horizontal', '<span class="desktop">Настроить</span>', 'tune big', '', 'Настроить волну')}</div>
-   </section>
-   <section><div class="spread"><h2>Режим волны</h2>${btn('tune', 'sliders-horizontal', 'Параметры', 'plain mobile')}</div>
-   <div class="modes">${Object.entries(modes)
-     .map(
-       ([k, [label, hint, , ic, color]]) =>
-         `<button class="mode ${k === c.mode ? 'active' : ''}" style="--c:${color}" data-act="mode" data-id="${k}" aria-pressed="${k === c.mode}"><span class="symbol">${icon(ic)}</span><strong>${label}</strong><small>${hint}</small>${k === c.mode ? icon('circle-check', 'check') : ''}</button>`,
-     )
-     .join('')}</div></section>
-   <section id="next"></section>`
-  showQueue()
-}
-function showQueue() {
-  renderUpNext()
-  const el = $('#next')
-  if (!el) return
-  el.innerHTML =
-    `<div class="spread"><h2>Дальше в очереди</h2>${queue.length ? btn('clear', 'list-x', 'Очистить', 'plain') : ''}</div>` +
-    (queue.length
-      ? rows(queue)
-      : state.stats.playable
-        ? empty(
-            'list-music',
-            'Очередь пуста',
-            'Запусти волну или выбери трек в коллекции.',
-            btn('go', 'library', 'Коллекция', '', 'library'),
-          )
-        : empty(
-            'music-2',
-            'Добавь свою музыку',
-            'Загрузи аудио для волны или список треков для рекомендаций.',
-            btn('import', 'plus', 'Добавить', 'tinted'),
-          ))
-}
-function find() {
-  $('#view').innerHTML =
-    `<section class="box stack"><div class="spread"><h3>Рекомендации</h3>${btn('source', 'layers', e(sourceName()), 'plain')}</div>
-    <p>Здесь видны и треки без аудио. В режиме «${modes[c.mode][0]}» действуют твои фильтры.</p>
-    <div class="wrap">${btn('recommend', 'refresh-cw', 'Подобрать', 'primary')}${btn('tune', 'sliders-horizontal', 'Настроить')}${btn('external', 'globe', 'Найти новые')}</div></section>
-    <section>${findings.length ? rows(findings) : empty('compass', 'Открой новые треки', 'Ищи по своей коллекции, запроси похожие в ListenBrainz или проверь выдачу на примере Muse.', btn('demo', '', 'Пример Muse', 'tinted'))}</section>`
-}
-function library() {
-  const tabs = {
-    '': 'Все',
-    audio: 'С аудио',
-    liked: 'Любимое',
-    recent: 'Недавнее',
-    missing: 'Без аудио',
-    rejected: 'Скрытые',
-    reports: 'Подозрение на ИИ',
+
+function syncAmbient() {
+  if (page !== 'listen' && current?.cover) {
+    ambientEl.className = 'ambient-blur'
+    ambientEl.innerHTML = `<div class="ambient-blur-img" style="${coverStyle(current.cover)}"></div>`
+  } else {
+    ambientEl.className = 'ambient-blur is-empty'
+    ambientEl.innerHTML = ''
   }
-  const pl = state.lists.find((l) => l.id == pid)
-  $('#view').innerHTML =
-    `<div class="stack"><div class="spread"><h2>${pl ? e(pl.name) : state.stats.total + ' треков'}</h2><div class="wrap">${pl ? ib('fromlist', 'radio', 'Волна по плейлисту', pid) + ib('deleteList', 'trash-2', 'Удалить плейлист', pid) : ib('newlist', 'list-plus', 'Создать плейлист')}${btn('import', 'plus', 'Добавить', 'tinted')}</div></div>
-  <input type="search" id="query" placeholder="Найти трек или исполнителя" value="${e(query)}">
-  <div class="tags">${Object.entries(tabs)
-    .map(([k, v]) => btn('filter', '', v, !pid && kind === k ? 'active' : '', k))
-    .join('')}</div>
-  ${state.lists.length ? '<div class="tags">' + state.lists.map((l) => btn('list', 'list-music', e(l.name) + ' · ' + l.n, pid == l.id ? 'active' : '', l.id)).join('') + '</div>' : ''}</div>
-  <section id="results"></section>`
+}
+
+function renderSidebar() {
+  const navHtml = navItems
+    .map(
+      ([k, ic, label]) =>
+        `<button class="rail-btn ${page === k && !pid ? 'selected' : ''}" data-act="go" data-id="${k}" aria-label="${label}" title="${label}">${icon(ic)}<span>${label}</span></button>`,
+    )
+    .join('')
+
+  const mobileSearch = `<button class="rail-btn mobile-only-nav ${page === 'search' ? 'selected' : ''}" data-act="go" data-id="search" aria-label="Search">${icon('search')}<span>Search</span></button>`
+
+  const listsToShow =
+    sidePlTab === 'pinned'
+      ? state.lists.filter((l) => pinnedLists.has(l.id))
+      : [...state.lists].sort((a, b) => {
+          const ia = recentLists.indexOf(a.id)
+          const ib = recentLists.indexOf(b.id)
+          return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
+        })
+
+  const plHtml =
+    `<button class="rail-btn ${page === 'library' && kind === 'liked' && !pid ? 'selected' : ''}" data-act="likes">${icon('heart')}<span>Favorites</span><span class="rail-count">${state.stats.likes}</span></button>` +
+    (listsToShow.length
+      ? listsToShow
+          .map(
+            (l) =>
+              `<button class="rail-btn ${page === 'playlist' && pid == l.id ? 'selected' : ''}" data-act="list" data-id="${l.id}">${icon('list-music')}<span class="ellipsis">${e(l.name)}</span><span class="rail-count">${l.n}</span></button>`,
+          )
+          .join('')
+      : sidePlTab === 'pinned'
+        ? `<div class="rail-empty-note">Pin a playlist to keep it here</div>`
+        : '')
+
+  $('#side').innerHTML = `<div class="rail-head">${brandMark()}</div>
+    <button class="rail-search ${page === 'search' ? 'selected' : ''}" data-act="go" data-id="search" aria-label="Search">${icon('search')}<span>Search</span><kbd class="kbd">${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
+    <nav class="rail-nav" aria-label="Main navigation">${navHtml}${mobileSearch}</nav>
+    <div class="rail-playlists">
+      <div class="rail-section-head">
+        <div class="rail-pl-tabs">
+          <button class="${sidePlTab === 'pinned' ? 'on' : ''}" data-act="sidePlTab" data-id="pinned">Pinned</button>
+          <button class="${sidePlTab === 'recent' ? 'on' : ''}" data-act="sidePlTab" data-id="recent">Recent</button>
+        </div>
+        ${ib('newlist', 'plus', 'New playlist')}
+      </div>
+      ${plHtml}
+    </div>
+    <div class="rail-bottom">
+      <button class="rail-btn" data-act="import">${icon('plus')}<span>Add music</span></button>
+      <button class="rail-btn ${page === 'settings' ? 'selected' : ''}" data-act="go" data-id="settings">${icon('settings')}<span>Settings</span></button>
+    </div>`
+}
+
+function renderMobileHeader(overHero = false) {
+  return `<div class="mobile-head ${overHero ? 'over-hero' : ''}">
+    ${brandMark()}
+    <div class="flex">
+      <button class="icon-btn" data-act="go" data-id="search" aria-label="Search">${icon('search')}</button>
+      <button class="icon-btn" data-act="go" data-id="settings" aria-label="Settings">${icon('settings')}</button>
+    </div>
+  </div>`
+}
+
+function renderTopbar(root, sub = '', rightHtml = '', rootAct = '') {
+  const rootEl = rootAct
+    ? `<button class="root crumb-link" data-act="go" data-id="${e(rootAct)}">${e(root)}</button>`
+    : `<span class="root">${e(root)}</span>`
+  return `${renderMobileHeader(false)}
+    <div class="topbar">
+      <div class="crumb">${rootEl}${sub ? `<span class="sep">/</span><strong class="ellipsis">${e(sub)}</strong>` : ''}</div>
+      <div class="flex">${rightHtml}</div>
+    </div>`
+}
+
+function renderRow(t, index, opts = {}) {
+  const {
+    showNum = true,
+    showAlbum = true,
+    isCurrent = t.id === current?.id,
+    isPast = false,
+    when = '',
+    pickAct = 'pick',
+    pickId = t.id,
+  } = opts
+  const loading = preparingIds.has(t.id) || t.storage === 'streaming'
+  const dur = t.meta?.duration ? fmtTime(t.meta.duration) : ''
+  const cls = ['row', 'track', isCurrent ? 'is-current current' : '', isPast ? 'is-past' : '']
+    .filter(Boolean)
+    .join(' ')
+
+  return `<div class="${cls}" data-track="${t.id}" data-idx="${index}" data-show-num="${showNum ? 1 : 0}" data-show-album="${showAlbum ? 1 : 0}" data-is-past="${isPast ? 1 : 0}" data-when="${e(when)}" data-pick-act="${e(pickAct)}" data-pick-id="${e(pickId)}" ${isCurrent ? 'data-current="true"' : ''}>
+    <button class="row-pick" data-act="${e(pickAct)}" data-id="${e(pickId)}">
+      ${showNum ? `<span class="row-num">${pad2(index + 1)}</span>` : ''}
+      ${coverEl(t, { interactive: true, currentTrackFlag: isCurrent })}
+      <span class="row-meta">
+        <span class="row-title-line">
+          <b>${e(t.title)}</b>
+          ${isCurrent && !audio.paused && !loading ? '<span class="eq"><i></i><i></i><i></i></span>' : ''}
+        </span>
+        <small>${e(t.artist)}${!t.playable && t.meta?.youtube && state.permissions.youtube ? ' · YouTube' : ''}</small>
+      </span>
+    </button>
+    ${showAlbum ? `<span class="row-album">${e(t.meta?.album || '')}</span>` : ''}
+    ${when ? `<span class="row-when">${e(when)}</span>` : ''}
+    ${availIcon(t, true)}
+    <time class="row-time badge">${dur}</time>
+    <div class="row-acts">
+      ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Remove like' : 'Like', t.id, t.liked ? 'liked' : '')}
+      ${ib('menu', 'ellipsis', 'More', t.id)}
+    </div>
+  </div>`
+}
+
+function rerenderRowEl(row) {
+  const tid = Number(row.dataset.track)
+  const t = current?.id === tid ? current : lookup.get(tid)
+  if (!t) return
+  row.outerHTML = renderRow(t, Number(row.dataset.idx || 0), {
+    showNum: row.dataset.showNum !== '0',
+    showAlbum: row.dataset.showAlbum !== '0',
+    isPast: row.dataset.isPast === '1',
+    when: row.dataset.when || '',
+    pickAct: row.dataset.pickAct || 'pick',
+    pickId: row.dataset.pickId || t.id,
+    isCurrent: t.id === current?.id,
+  })
+}
+
+function syncCurrentRows() {
+  for (const row of $$('.row[data-track]')) {
+    const isNow = Number(row.dataset.track) === current?.id
+    const wasNow = row.classList.contains('is-current')
+    if (isNow || wasNow) rerenderRowEl(row)
+  }
+}
+
+function syncPlaybackUI() {
+  syncAmbient()
+  renderMiniPlayer()
+  if (page === 'listen') renderListen()
+  else syncCurrentRows()
+}
+
+// --- Screen 1: Listen (Hero + Unified Queue Timeline) ---
+function renderListen() {
+  const t = current
+  const isFlow = playContext.type === 'flow'
+  const ctxName = isFlow ? modes[c.mode][0] : playContext.name
+  const isPrep = t && (preparingIds.has(t.id) || t.storage === 'streaming')
+  const ctxTypeLabel = { album: 'Album', artist: 'Artist', playlist: 'Playlist', library: 'Library', search: 'Search' }
+
+  const heroHtml = t
+    ? `<section class="hero-stage">
+        ${renderMobileHeader(true)}
+        <div class="hero-art">${
+          t.cover
+            ? `<div class="hero-img-blur" style="${coverStyle(t.cover)}"></div><div class="hero-img" style="${coverStyle(t.cover)}"></div>`
+            : `<div class="hero-fallback">${brandMark()}</div>`
+        }</div>
+        <div class="hero-col">
+          <div class="station-line">
+            <button class="context-btn ${!audio.paused && !isPrep ? 'is-playing' : ''}" data-act="${isFlow ? 'modeModal' : 'go'}" data-id="${isFlow ? '' : 'library'}">
+              <span>${e(ctxName)}</span>
+              ${isFlow ? icon('chevron-down') : ''}
+            </button>
+            <span class="station-sep"></span>
+            ${
+              isFlow
+                ? `<button class="source-chip" data-act="source">${e(sourceName())}</button>
+                   <button class="tune-btn" data-act="tune" aria-label="Flow settings" title="Flow settings">${icon('sliders-horizontal')}</button>`
+                : `<span class="kicker">${ctxTypeLabel[playContext.type] || 'Library'}</span>
+                   <button class="source-chip" data-act="go" data-id="flow">To Flow</button>`
+            }
+          </div>
+          <div class="hero-now" style="--length:${t.title.length}">
+            <h1>${e(t.title)}</h1>
+            <div class="hero-artist-row"><p>${e(t.artist)}</p></div>
+          </div>
+          <div class="seek" id="heroSeek" style="--p:${fraction() * 100}%">
+            <div class="bar ${isPrep ? 'is-preparing' : ''}">
+              <div class="ruler" id="waveRuler"></div>
+              <div class="cursor"></div>
+              <input id="seek" type="range" min="0" max="1" step="0.001" value="${fraction()}" aria-label="Seek" ${isPrep ? 'disabled' : ''}>
+            </div>
+            <div class="times">
+              <time id="elapsed">${isPrep ? 'Loading…' : fmtTime(audio.currentTime)}</time>
+              <time id="end">${fmtTime(audio.duration || t.meta?.duration || 0)}</time>
+            </div>
+          </div>
+          <div class="hero-controls">
+            ${availIcon(t, true)}
+            <button class="subtle" data-act="less" data-id="${t.id}" aria-label="Less like this" title="Less like this">${icon('heart-off')}</button>
+            <button class="solid" data-act="prev" aria-label="Previous">${icon('skip-back')}</button>
+            <button class="solid main-play" data-act="pause" aria-label="${audio.paused ? 'Play' : 'Pause'}">${icon(isPrep ? 'loader' : audio.paused ? 'play' : 'pause', isPrep ? 'spin' : '')}</button>
+            <button class="solid" data-act="next" aria-label="Next">${icon('skip-forward')}</button>
+            <button class="${t.liked ? 'liked' : ''}" data-act="${t.liked ? 'unlike' : 'like'}" data-id="${t.id}" aria-label="${t.liked ? 'Remove like' : 'Like'}">${icon('heart')}</button>
+            <button class="subtle" data-act="menu" data-id="${t.id}" aria-label="More" title="More">${icon('ellipsis')}</button>
+          </div>
+        </div>
+      </section>`
+    : `<section class="hero-stage">
+        ${renderMobileHeader(true)}
+        <div class="hero-art"><div class="hero-fallback">${brandMark()}</div></div>
+        <div class="hero-col">
+          <div class="station-line">
+            <button class="context-btn" data-act="modeModal"><span>${e(modes[c.mode][0])}</span>${icon('chevron-down')}</button>
+            <span class="station-sep"></span>
+            <button class="source-chip" data-act="source">${e(sourceName())}</button>
+            <button class="tune-btn" data-act="tune" aria-label="Flow settings">${icon('sliders-horizontal')}</button>
+          </div>
+          <div class="hero-now" style="--length:10">
+            <h1>${e(modes[c.mode][0])}</h1>
+            <div class="hero-artist-row"><p>${e(modes[c.mode][1])}</p></div>
+          </div>
+          <div class="wrap" style="margin-top:28px">
+            <button class="btn primary" data-act="launch">${icon('play')}<span>Start Flow</span></button>
+            <button class="btn" data-act="import">${icon('plus')}<span>Add music</span></button>
+          </div>
+        </div>
+      </section>`
+
+  const unified = [
+    ...past.slice(-20).map((tr, i) => ({ t: tr, isPast: true, isCurrent: false, pickAct: 'pickPast', pickId: i })),
+    ...(current ? [{ t: current, isPast: false, isCurrent: true, pickAct: 'pause', pickId: current.id }] : []),
+    ...queue.map((tr) => ({ t: tr, isPast: false, isCurrent: false, pickAct: 'pick', pickId: tr.id })),
+  ]
+
+  $('#view').innerHTML = `${heroHtml}
+    <section class="queue-wrap" id="next">
+      <div class="qhead">
+        <h2>Queue</h2>
+        <div class="qactions">
+          ${current ? `<button class="btn ghost" data-act="scrollCurrent">${icon('audio-lines')}<span>Jump to current</span></button>` : ''}
+          ${queue.length ? `<button class="btn ghost" data-act="clear">${icon('list-x')}<span>Clear</span></button>` : ''}
+        </div>
+      </div>
+      <div class="track-list">
+        ${
+          unified.length
+            ? unified
+                .map((item, idx) =>
+                  renderRow(item.t, idx, {
+                    isPast: item.isPast,
+                    isCurrent: item.isCurrent,
+                    pickAct: item.pickAct,
+                    pickId: item.pickId,
+                  }),
+                )
+                .join('')
+            : `<div class="empty-clean"><span class="kicker">Queue</span><h3>Nothing playing yet</h3><p>Start Flow or choose a track from your library.</p><div class="wrap"><button class="btn primary" data-act="launch">Start Flow</button><button class="btn" data-act="go" data-id="library">Open Library</button></div></div>`
+        }
+      </div>
+    </section>`
+
+  drawWaveform()
+  const seekInp = $('#seek')
+  if (seekInp) seekInp.oninput = (evt) => seek(audio, evt.target.value * audio.duration)
+}
+
+function drawWaveform() {
+  const ruler = $('#waveRuler')
+  const bar = $('#heroSeek .bar')
+  if (!ruler || !bar || !current) return
+  const width = bar.clientWidth || 340
+  const count = Math.max(40, Math.floor(width / 4.2))
+  let seed = current.id * 97 + 71
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  let html = ''
+  for (let i = 0; i < count; i++) {
+    const x = i / count
+    const env = (0.26 + 0.74 * Math.sin(x * 19 + 1) ** 2) * (0.52 + 0.48 * Math.cos(45 * x + 2) ** 2)
+    const h = 10 + env * (22 + 64 * rand())
+    html += `<i style="height:${h}%;top:${50 - h / 2}%"></i>`
+  }
+  ruler.innerHTML = html
+}
+
+// --- Screen 2: Flow ---
+function renderFlowPage() {
+  const [modeName, modeDesc] = modes[c.mode]
+  $('#view').innerHTML = `${renderTopbar('Flow', modeName, `<button class="btn ghost" data-act="tune">${icon('sliders-horizontal')}<span>All settings</span></button>`)}
+    <div class="page-body">
+      <div class="flow-hero">
+        <div>
+          <span class="kicker dot">Endless stream</span>
+          <h1>Tune Flow</h1>
+          <p>${e(modeDesc)}. Source: <b style="color:var(--ink)">${e(sourceName())}</b>.</p>
+        </div>
+        <button class="flow-launch-btn" data-act="launch">
+          ${icon('play')}
+          <span>Start ${e(modeName)}</span>
+        </button>
+      </div>
+
+      <div class="section-block">
+        <div class="section-head"><strong>Flow mode</strong><span class="kicker">4 presets</span></div>
+        <div class="flow-modes">
+          ${Object.entries(modes)
+            .map(
+              ([k, [name, desc, ic]]) => `<button class="flow-mode-card ${c.mode === k ? 'on' : ''}" data-act="mode" data-id="${k}">
+                <div class="mode-top">${icon(ic)}<span class="mode-dot"></span></div>
+                <div><b>${e(name)}</b><small>${e(desc)}</small></div>
+              </button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="flow-grid">
+        <div>
+          <div class="flow-section-head"><strong>Seed source</strong><span class="kicker">${e(sourceName())}</span></div>
+          <div class="source-list">
+            ${Object.entries(sources)
+              .map(
+                ([k, name]) => `<button class="source-row ${c.source === k ? 'on' : ''}" data-act="setSource" data-id="${k}">
+                  <span class="flex">${icon(sourceIcon(k))}<span>${e(name)}</span></span>
+                  <span class="kicker">${c.source === k ? 'active' : ''}</span>
+                </button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+        <div>
+          <div class="flow-section-head"><strong>Quick tuning</strong><button class="btn ghost" data-act="tune">More</button></div>
+          <div class="stack" style="gap:16px">
+            ${['novelty', 'similarity', 'explore', 'recent']
+              .map(
+                (k) => `<label class="field">
+                  <div class="spread"><span>${scales[k]}</span><span class="mono" id="fv-${k}">${Number(c[k]).toFixed(2)}</span></div>
+                  <input type="range" min="0" max="1" step="0.01" value="${c[k]}" data-quick-cfg="${k}">
+                </label>`,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    </div>`
+
+  $$('[data-quick-cfg]').forEach((inp) => {
+    inp.oninput = () => {
+      const k = inp.dataset.quickCfg
+      c[k] = Number(inp.value)
+      const lbl = $('#fv-' + k)
+      if (lbl) lbl.textContent = c[k].toFixed(2)
+    }
+    inp.onchange = () => run(() => save())
+  })
+}
+
+// --- Screen 3: Library (Playlists first by recent activity; Liked-only default on Albums/Artists/Tracks) ---
+async function renderLibrary() {
+  const tabs = { playlists: 'Playlists', albums: 'Albums', artists: 'Artists', tracks: 'Tracks' }
+  const trackFilters = {
+    liked: 'Liked',
+    '': 'All',
+    audio: 'With audio',
+    recent: 'Recent',
+    missing: 'Missing',
+    rejected: 'Hidden',
+    reports: 'AI',
+  }
+
+  $('#view').innerHTML = `${renderTopbar(
+    'Library',
+    tabs[libTab],
+    `<button class="btn ghost" data-act="sourceSearch">${icon('search')}<span>Online</span></button><button class="btn primary" data-act="import">${icon('plus')}<span>Add</span></button>`,
+    'library',
+  )}
+  <div class="page-body">
+    <div class="spread" style="flex-wrap:wrap">
+      <div class="utabs" role="tablist">
+        ${Object.entries(tabs)
+          .map(([k, label]) => `<button class="${libTab === k ? 'on' : ''}" data-act="libTab" data-id="${k}">${label}</button>`)
+          .join('')}
+      </div>
+      <div class="flex" style="flex-wrap:wrap">
+        ${
+          libTab === 'albums' || libTab === 'artists'
+            ? `<button class="btn filter-toggle ${libLikedOnly ? 'is-on' : ''}" data-act="toggleLikedOnly" aria-pressed="${libLikedOnly}">${icon('heart')}<span>Liked</span></button>`
+            : ''
+        }
+        <label class="prompt-search">
+          <span class="p">›</span>
+          <input id="query" type="search" value="${e(query)}" placeholder="Filter library">
+        </label>
+      </div>
+    </div>
+
+    ${
+      libTab === 'tracks'
+        ? `<div class="spread" style="flex-wrap:wrap">
+            <div class="filter-strip">
+              ${Object.entries(trackFilters)
+                .map(([k, label]) => `<button class="${kind === k ? 'on' : ''}" data-act="filter" data-id="${k}">${label}</button>`)
+                .join('')}
+            </div>
+            <div class="wrap">
+              ${kind === 'missing' ? `<button class="btn" data-act="sourceBatch">Find audio</button>${query ? '' : '<button class="btn ghost" data-act="sourceAll">For entire library</button>'}` : ''}
+              <button class="btn ghost" data-act="sourceStatus">Search queue</button>
+            </div>
+          </div>`
+        : ''
+    }
+    <div id="results"></div>
+  </div>`
+
   $('#query').oninput = (evt) => {
     query = evt.target.value
     clearTimeout(saveDelay)
-    saveDelay = setTimeout(() => run(() => load(0)), 220)
+    saveDelay = setTimeout(() => run(() => loadLibrary(false)), 200)
   }
-  return load(0)
+  await loadLibrary(false)
 }
-async function load(start) {
-  const id = ++gen
-  const r = await api('tracks?' + new URLSearchParams({ kind, q: query, list: pid, offset: start }))
-  if (id !== gen || page !== 'library') return
-  offset = start
-  entries = r.rows
-  remember(entries)
-  more = r.more
-  $('#results').innerHTML =
-    (entries.length
-      ? rows(entries)
-      : empty(
-          'library',
-          'Здесь пока пусто',
-          'Измени запрос или добавь музыку.',
-          btn('import', 'plus', 'Добавить'),
-        )) +
-    '<div class="spread">' +
-    (offset ? btn('prevPage', 'chevron-left', 'Назад') : '<span></span>') +
-    (more ? btn('nextPage', 'chevron-right', 'Дальше') : '') +
-    '</div>'
-}
-async function go(p) {
-  page = p
-  sheet.close()
-  window.scrollTo(0, 0)
-  if (page !== 'library') {
-    query = ''
-    kind = ''
-    pid = ''
-  }
-  nav()
-  if (p === 'home') home()
-  if (p === 'library') await library()
-  if (p === 'find') find()
-  if (p === 'settings') settings()
-  if (p === 'analytics') await analytics()
-}
-async function refresh() {
-  state = await api('state')
-  nav()
-}
-async function start() {
-  await refresh()
-  c = state.cfg
-  if (c.source === 'track') {
-    const t = await api('track/' + Number(c.seed))
-    remember([t])
-  }
-  if (state.resume) {
-    const saved = await api('resume')
-    if (saved.rows.length) {
-      remember(saved.rows)
-      queue = saved.rows
-      waveMode = saved.wave
-      play(queue.shift(), true, saved.position, saved.ranges)
-    }
-  }
-  await go('home')
-}
-function editSource() {
-  modal(
-    'Источник волны',
-    `<div class="menu">${Object.entries(sources)
-      .map(([k, v]) => btn('setSource', k === c.source ? 'check' : 'circle', v, '', k))
-      .join('')}</div>`,
-  )
-}
-async function setSource(src, seed = '') {
-  if (src === 'list' && !seed) {
-    modal(
-      'Выбери плейлист',
-      state.lists.length
-        ? state.lists.map((l) => btn('fromlist', 'list-music', e(l.name), '', l.id)).join('')
-        : btn('newlist', 'plus', 'Создать плейлист'),
+
+function renderAlbumCards(list, startIdx = 0) {
+  return list
+    .map(
+      (a, idx) => `<button class="tile-card" data-act="openAlbum" data-id="${startIdx + idx}">
+        <div class="tile-art">
+          ${a.cover ? `<div class="tile-art-single" style="${coverStyle(a.cover)}"></div>` : `<div class="editorial-cover-fallback">${brandMark()}</div>`}
+          <span class="tile-play-badge">${icon('play')}</span>
+        </div>
+        <div class="tile-meta"><b>${e(a.name)}</b><small>${e(a.artist)}${a.year ? ' · ' + e(a.year) : ''} · ${a.count}</small></div>
+      </button>`,
     )
+    .join('')
+}
+
+function renderArtistRows(list, startIdx = 0) {
+  return list
+    .map(
+      (a, idx) => `<div class="artist-row" data-artist-idx="${startIdx + idx}">
+        <button class="artist-pick" data-act="openArtist" data-id="${startIdx + idx}">
+          <div class="artist-avatar ${a.cover ? '' : 'no-cover'}" style="${coverStyle(a.cover)}">${a.cover ? '' : icon('mic')}</div>
+          <div class="grow"><b>${e(a.name)}</b><small>${plural(a.count, 'track')}</small></div>
+        </button>
+        <button class="btn ghost" data-act="fromartist" data-id="${e(a.name)}">Flow</button>
+      </div>`,
+    )
+    .join('')
+}
+
+async function loadLibrary(append = false) {
+  const target = $('#results')
+  if (!target || page !== 'library') return
+
+  if (libTab === 'playlists') {
+    disconnectScroll()
+    const q = query.trim().toLowerCase()
+    const lists = [...state.lists]
+      .filter((l) => !q || l.name.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const ta = Math.max(a.activity || 0, recentListTimes[a.id] || 0)
+        const tb = Math.max(b.activity || 0, recentListTimes[b.id] || 0)
+        if (tb !== ta) return tb - ta
+        return b.id - a.id
+      })
+    target.innerHTML = `<div class="tile-grid">
+      ${lists
+        .map(
+          (l) => `<button class="tile-card" data-act="list" data-id="${l.id}">
+            <div class="tile-art">
+              <div class="editorial-cover-fallback">${brandMark()}</div>
+              ${pinnedLists.has(l.id) ? `<span class="tile-pin-dot">${icon('pin')}</span>` : ''}
+              <span class="tile-play-badge">${icon('play')}</span>
+            </div>
+            <div class="tile-meta"><b>${e(l.name)}</b><small>${plural(l.n, 'track')}</small></div>
+          </button>`,
+        )
+        .join('')}
+      <button class="tile-card" data-act="likes">
+        <div class="tile-art"><div class="editorial-cover-fallback">${icon('heart')}</div><span class="tile-play-badge">${icon('play')}</span></div>
+        <div class="tile-meta"><b>Favorites</b><small>${plural(state.stats.likes, 'track')}</small></div>
+      </button>
+      <button class="tile-card" data-act="newlist">
+        <div class="tile-art"><div class="editorial-cover-fallback">${icon('plus')}</div></div>
+        <div class="tile-meta"><b>New playlist</b><small>Create</small></div>
+      </button>
+    </div>`
     return
   }
-  if (['artist', 'track'].includes(src) && !seed) {
-    modal(
-      'Выбери источник',
-      '<input id="choose" type="search" placeholder="Трек или исполнитель"><div class="menu" id="choices"></div>',
-    )
-    async function search() {
-      let { rows: r } = await api('tracks?q=' + encodeURIComponent($('#choose').value))
-      remember(r)
-      if (!$('#choices')) return
-      $('#choices').innerHTML = r.length
-        ? (src === 'track'
-            ? r.map((t) => btn('fromtrack', 'music-2', e(title(t)), '', t.id))
-            : [...new Set(r.map((t) => t.artist))].map((a) => btn('fromartist', 'mic', e(a), '', a))
-          ).join('')
-        : btn('import', 'plus', 'Добавить музыку')
-    }
-    $('#choose').oninput = () => {
-      clearTimeout(saveDelay)
-      saveDelay = setTimeout(() => run(search), 200)
-    }
-    await search()
-    return
-  }
-  c.source = src
-  c.seed = String(seed)
-  await save()
-  if (waveMode) await refill(true)
-  findings = []
-  await go(page === 'find' ? 'find' : 'home')
-}
-async function save() {
-  state = await api('settings', { cfg: c })
-  c = state.cfg
-}
-function importDialog(t) {
-  modal(
-    t ? 'Привязать аудио' : 'Добавить музыку',
-    `
-   <div class="stack"><h3>${t ? e(title(t)) : 'Аудиофайлы'}</h3><p>MP3, FLAC, M4A, WAV, OGG, Opus · до 150 МБ на файл. Без тегов используй имя «Исполнитель — Трек».</p>
-   <input id="files" type="file" accept="audio/*,.flac,.opus,.m4a" ${t ? '' : 'multiple'}>
-   ${btn('upload', 'upload', 'Загрузить', 'primary', t?.id || '')}<progress id="uploadBar" hidden></progress></div>
-   ${
-     t
-       ? ''
-       : `<details ${state.stats.total ? '' : 'open'}><summary>Список треков</summary><div class="stack">
-    <p>TXT, CSV, JSON, M3U с EXTINF. Для текста — по треку на строку. Аудио при этом не загружается.</p>
-    <input type="file" id="textfile" accept=".txt,.csv,.json,.m3u,.m3u8">
-    <textarea id="titles" placeholder="Muse — Blockades"></textarea>
-    <input id="plname" placeholder="Название плейлиста (необязательно)">
-    ${btn('text', 'list-plus', 'Импортировать')}</div></details>
-    <details><summary>Признаки с ноутбука</summary><div class="stack">
-    <p>Выбери JSONL из trainer.py. Существующие записи получат признаки, новые останутся незнакомыми. Плейлист не создаётся.</p>
-    <input type="file" id="features" accept=".jsonl">
-    ${btn('features', 'upload', 'Импортировать признаки')}
-    </div></details>
-    ${btn('demo', 'sparkles', 'Пример Muse · 16 записей без аудио', 'tinted')}
-    ${state.cloud ? btn('scan', 'cloud', 'Сканировать подключённую папку') : ''}
-    ${btn('external', 'globe', 'Внешние источники')}`
-   }`,
-  )
-  if (!t)
-    $('#textfile').onchange = async (evt) => {
-      const f = evt.target.files[0]
-      if (f) {
-        $('#titles').value = await f.text()
-        $('#plname').value = f.name.replace(/\.[^.]+$/, '')
+
+  const reqGen = append ? gen : ++gen
+  const nextOffset = append ? offset : 0
+  if (!append) disconnectScroll()
+
+  if (libTab === 'albums') {
+    const params = { q: query, offset: nextOffset, limit: 50, ...(libLikedOnly ? { liked: '1' } : {}) }
+    const r = await api('albums?' + new URLSearchParams(params))
+    if (reqGen !== gen || page !== 'library' || libTab !== 'albums') return
+    if (append) albumCards.push(...r.rows)
+    else albumCards = r.rows
+    offset = nextOffset + r.rows.length
+    more = r.more
+    if (!append) {
+      target.innerHTML = albumCards.length
+        ? `<div class="tile-grid" id="albumGrid">${renderAlbumCards(albumCards)}</div>${sentinelHtml(more)}`
+        : libLikedOnly
+          ? `<div class="empty-clean"><h3>No liked albums yet</h3><p>Like tracks to see their albums here, or turn off the Liked filter.</p><button class="btn primary" data-act="toggleLikedOnly">Show all albums</button></div>`
+          : `<div class="empty-clean"><h3>No albums found</h3><p>Add tracks with album metadata or adjust your filter.</p><button class="btn primary" data-act="import">Add music</button></div>`
+    } else {
+      const grid = $('#albumGrid')
+      if (grid) {
+        grid.insertAdjacentHTML('beforeend', renderAlbumCards(r.rows, albumCards.length - r.rows.length))
       }
+      if (!more) $('[data-sentinel]')?.remove()
     }
-}
-async function external() {
-  const seeds = state.permissions.listenbrainz ? (await api('seeds', { cfg: c })).seeds : []
-  modal(
-    'Внешние источники',
-    `
-   <h3>ListenBrainz</h3><p>Выбери «Ещё → Найти похожие» у трека. Сервис получит его название и исполнителя. В ответе будут метаданные без аудио.</p>
-   ${seeds.length ? seeds.map((s) => `<label class="flex"><input type="checkbox" name="discover" value="${s.id}" checked><span class="ellipsis">${e(title(s))}</span></label>`).join('') + btn('batch', 'compass', 'Найти по выбранным', 'primary') + '<p id="batchProgress"></p>' : btn('go', 'library', 'К трекам', '', 'library')}
-   <h3>Jamendo</h3><p>Поиск доступных потоков независимых артистов. ${state.jamendo ? '' : 'Для подключения нужен JAMENDO_CLIENT_ID на сервере.'}</p>
-   ${state.jamendo && state.permissions.jamendo ? '<input id="jam" placeholder="Например, synth rock">' + btn('jam', 'search', 'Искать и добавить') : ''}
-   ${btn('go', 'settings-2', 'Разрешения источников', 'tinted', 'settings')}`,
-  )
-}
-async function requestWave(play, exclude = [], tail = []) {
-  const result = await api('wave', { cfg: c, audio: play, exclude, tail, context })
-  return result
-}
-async function recommend() {
-  const r = await requestWave(false)
-  remember(r.rows)
-  findings = r.rows
-  await go('find')
-  if (!findings.length) toast('Нет совпадений. Проверь знакомость и фильтры.')
-}
-async function added(n) {
-  sheet.close()
-  await refresh()
-  kind = ''
-  pid = ''
-  query = ''
-  findings = []
-  await go('library')
-  toast('Обработано треков · ' + n)
-}
-async function upload(id) {
-  const files = [...$('#files').files],
-    bar = $('#uploadBar')
-  if (!files.length) return toast('Выбери аудио')
-  bar.hidden = false
-  bar.max = files.length
-  bar.value = 0
-  let failed = 0,
-    reason = ''
-  for (const f of files) {
-    const data = new FormData()
-    data.append('file', f)
-    if (id) data.append('id', id)
-    try {
-      const t = await api('upload', data)
-      remember([t])
-    } catch (err) {
-      failed++
-      reason = err.message
-    }
-    bar.value++
+    if (more) attachInfiniteScroll(() => loadLibrary(true))
+    else disconnectScroll()
+    return
   }
-  await added(files.length - failed)
-  if (failed) toast('Не загружено: ' + failed + '. ' + reason)
+
+  if (libTab === 'artists') {
+    const params = { q: query, offset: nextOffset, limit: 50, ...(libLikedOnly ? { liked: '1' } : {}) }
+    const r = await api('artists?' + new URLSearchParams(params))
+    if (reqGen !== gen || page !== 'library' || libTab !== 'artists') return
+    if (append) artistCards.push(...r.rows)
+    else artistCards = r.rows
+    offset = nextOffset + r.rows.length
+    more = r.more
+    if (!append) {
+      target.innerHTML = artistCards.length
+        ? `<div class="artist-list" id="artistList">${renderArtistRows(artistCards)}</div>${sentinelHtml(more)}`
+        : libLikedOnly
+          ? `<div class="empty-clean"><h3>No liked artists yet</h3><p>Like tracks to see their artists here, or turn off the Liked filter.</p><button class="btn primary" data-act="toggleLikedOnly">Show all artists</button></div>`
+          : `<div class="empty-clean"><h3>No artists found</h3><p>Adjust your filter or add music.</p></div>`
+    } else {
+      const listEl = $('#artistList')
+      if (listEl) {
+        listEl.insertAdjacentHTML('beforeend', renderArtistRows(r.rows, artistCards.length - r.rows.length))
+      }
+      if (!more) $('[data-sentinel]')?.remove()
+    }
+    if (more) attachInfiniteScroll(() => loadLibrary(true))
+    else disconnectScroll()
+    return
+  }
+
+  const r = await api('tracks?' + new URLSearchParams({ kind, q: query, list: '', offset: nextOffset, limit: 50 }))
+  if (reqGen !== gen || page !== 'library' || libTab !== 'tracks') return
+  remember(r.rows)
+  if (append) entries.push(...r.rows)
+  else entries = r.rows
+  offset = nextOffset + r.rows.length
+  more = r.more
+  if (!append) {
+    target.innerHTML =
+      (entries.length
+        ? `<div class="track-list" id="trackFeed">${entries.map((t, i) => renderRow(t, i)).join('')}</div>`
+        : kind === 'liked'
+          ? `<div class="empty-clean"><h3>No liked tracks yet</h3><p>Like tracks to build your favorites, or turn off the Liked filter.</p><button class="btn primary" data-act="filter" data-id="">Show all tracks</button></div>`
+          : `<div class="empty-clean"><h3>Nothing here yet</h3><p>Try another query or add music.</p><button class="btn" data-act="import">Add music</button></div>`) +
+      sentinelHtml(more)
+  } else {
+    const feed = $('#trackFeed')
+    const startIdx = entries.length - r.rows.length
+    if (feed) feed.insertAdjacentHTML('beforeend', r.rows.map((t, i) => renderRow(t, startIdx + i)).join(''))
+    if (!more) $('[data-sentinel]')?.remove()
+  }
+  if (more) attachInfiniteScroll(() => loadLibrary(true))
+  else disconnectScroll()
 }
-let draft
-const scales = {
-  novelty: 'Незнакомая музыка',
-  similarity: 'Похожесть звучания',
-  explore: 'Экспериментальность',
-  recent: 'Влияние недавнего',
-  popularity: 'Популярность',
-  energy: 'Энергичность',
-  valence: 'Настроение',
-  familiar: 'Знакомость после прослушивания',
-  ai: 'Порог подозрения на ИИ',
-  likeBoost: 'Влияние лайков',
-  skipPenalty: 'Штраф за пропуск',
-  dislikePenalty: 'Штраф за дизлайк',
-  repeatBoost: 'Влияние повторов',
-  sessionBoost: 'Влияние сессии',
+
+// --- Screen 4: Detail Pages (Playlist, Album, Artist) with Infinite Scroll ---
+async function renderDetailTracksPage(opts) {
+  const { pageName, rootLabel, title, sub, cover, roundCover = false, queryParams, actionsHtml, emptyText, showAlbum = true } = opts
+  const reqGen = ++gen
+  disconnectScroll()
+  offset = 0
+  entries = []
+  more = false
+
+  const r = await api('tracks?' + new URLSearchParams({ ...queryParams, offset: 0, limit: 50 }))
+  if (reqGen !== gen || page !== pageName) return
+  remember(r.rows)
+  entries = r.rows
+  offset = r.rows.length
+  more = r.more
+  const heroCover = cover || entries.find((x) => x.cover)?.cover || null
+
+  $('#view').innerHTML = `${renderTopbar(
+    'Library',
+    title,
+    `<button class="btn ghost" data-act="go" data-id="library">Back to Library</button>`,
+    'library',
+  )}
+  <div class="page-body">
+    <div class="editorial-hero">
+      <div class="editorial-hero-meta">
+        <span class="kicker dot">${e(rootLabel)}</span>
+        <h1>${e(title)}</h1>
+        <p>${e(sub)}</p>
+        <div class="editorial-hero-actions">${actionsHtml}</div>
+      </div>
+      <div class="editorial-hero-art ${roundCover ? 'is-round' : ''}">
+        ${heroCover ? `<div class="editorial-cover-single" style="${coverStyle(heroCover)}"></div>` : `<div class="editorial-cover-fallback">${roundCover ? icon('mic') : brandMark()}</div>`}
+      </div>
+    </div>
+
+    <div class="track-list" id="results">
+      ${entries.length ? entries.map((t, i) => renderRow(t, i, { showAlbum })).join('') : `<div class="empty-clean"><h3>${e(emptyText)}</h3></div>`}
+    </div>
+    ${sentinelHtml(more)}
+  </div>`
+
+  if (more) {
+    attachInfiniteScroll(async () => {
+      const next = await api('tracks?' + new URLSearchParams({ ...queryParams, offset, limit: 50 }))
+      if (reqGen !== gen || page !== pageName) return
+      remember(next.rows)
+      const startIdx = entries.length
+      entries.push(...next.rows)
+      offset += next.rows.length
+      more = next.more
+      const feed = $('#results')
+      if (feed) feed.insertAdjacentHTML('beforeend', next.rows.map((t, i) => renderRow(t, startIdx + i, { showAlbum })).join(''))
+      if (!more) {
+        $('[data-sentinel]')?.remove()
+        disconnectScroll()
+      }
+    })
+  }
 }
-function toggle(k, label, value = draft[k]) {
-  return `<label class="spread">${label}<input type="checkbox" data-key="${k}" ${value ? 'checked' : ''}></label>`
+
+async function renderPlaylistPage() {
+  const pl = state.lists.find((l) => l.id == pid)
+  if (!pl) return go('library')
+  const isPinned = pinnedLists.has(pl.id)
+  await renderDetailTracksPage({
+    pageName: 'playlist',
+    rootLabel: 'Playlist',
+    title: pl.name,
+    sub: plural(pl.n, 'track'),
+    queryParams: { list: pid },
+    emptyText: 'This playlist is empty',
+    actionsHtml: `<button class="play-circle" data-act="playCollection" aria-label="Play all" title="Play all">${icon('play')}</button>
+      <button class="btn ${isPinned ? 'accent' : ''}" data-act="togglePin" data-id="${pid}">${icon('pin')}<span>${isPinned ? 'Pinned' : 'Pin'}</span></button>
+      <button class="btn ghost" data-act="fromlist" data-id="${pid}">${icon('radio')}<span>Flow from playlist</span></button>
+      <button class="icon-btn" data-act="deleteList" data-id="${pid}" title="Delete playlist" aria-label="Delete playlist">${icon('trash-2')}</button>`,
+  })
 }
-function range(k, model = false) {
-  const val = model ? (draft.auto ? state.learned : draft.weights)[k] : draft[k],
-    optional = ['popularity', 'energy', 'valence'].includes(k)
-  return `<label><div class="spread"><span>${model ? models[k] : scales[k]}</span><div class="row">
-    ${optional ? `<button type="button" class="mini ${val === null ? 'tinted' : ''}" data-act="autoValue" data-id="${k}">Авто</button>` : ''}
-    <b class="hot" id="v-${k}">${val === null ? '—' : Number(val).toFixed(2)}</b></div></div>
-    <input type="range" min="0" max="1" step="0.01" data-key="${k}" value="${val ?? 0.5}"></label>`
+
+async function renderAlbumPage() {
+  if (!activeAlbum) return go('library')
+  const sub = `${activeAlbum.artist}${activeAlbum.year ? ' · ' + activeAlbum.year : ''}${activeAlbum.count ? ' · ' + plural(activeAlbum.count, 'track') : ''}`
+  await renderDetailTracksPage({
+    pageName: 'album',
+    rootLabel: 'Album',
+    title: activeAlbum.name,
+    sub,
+    cover: activeAlbum.cover,
+    showAlbum: false,
+    queryParams: { album: activeAlbum.name, artist: activeAlbum.artist },
+    emptyText: 'No tracks found for this album',
+    actionsHtml: `<button class="play-circle" data-act="playCollection" aria-label="Play album" title="Play album">${icon('play')}</button>
+      <button class="btn ghost" data-act="fromartist" data-id="${e(activeAlbum.artist)}">${icon('radio')}<span>Flow by artist</span></button>`,
+  })
 }
-const num = (k, label) =>
-  `<label class="spread">${label}<input type="number" min="0" max="9999" step="1" data-key="${k}" value="${draft[k]}"></label>`
-const txt = (k, label) =>
-  `<label>${label}<input data-key="${k}" value="${e(draft[k])}" placeholder="Через запятую"></label>`
-const group = (name, html, open = false) =>
-  `<details ${open ? 'open' : ''}><summary>${name}</summary><div class="stack">${html}</div></details>`
-function tune() {
-  const presetNames = Object.keys(state.presets)
-  modal(
-    'Параметры волны',
-    `
-   <div class="spread"><b>${modes[draft.mode][0]}</b>${btn('reset', '', 'Сбросить', 'plain')}</div>
-   ${presetNames.length ? '<div class="tags">' + presetNames.map((p) => btn('preset', 'bookmark', e(p), '', p)).join('') + '</div>' : ''}
-   ${['novelty', 'similarity', 'explore', 'recent'].map((k) => range(k)).join('')}
-   ${num('spacing', 'Интервал артиста, треков')}
-   ${group(
-     'Звучание и настроение',
-     range('energy') +
-       range('valence') +
-       '<p>От спокойного к энергичному, от мрачного к светлому.</p>' +
-       range('popularity') +
-       toggle('strict', 'Только с известными значениями') +
-       '<label>Вокал<select data-key="vocals">' +
-       ['', 'Мужской', 'Женский', 'Инструментал']
-         .map((v) => `<option value="${v}" ${draft.vocals === v ? 'selected' : ''}>${v || 'Любой'}</option>`)
-         .join('') +
-       '</select></label>',
-   )}
-   ${group('Годы, жанры и языки', num('start', 'Год от') + num('end', 'Год до') + txt('genres', 'Жанры') + txt('noGenres', 'Исключить жанры') + txt('languages', 'Языки') + txt('noLanguages', 'Исключить языки'))}
-   ${group('Знакомость и повторы', range('familiar') + toggle('knownLists', 'Считать плейлисты знакомыми') + toggle('dedup', 'Объединять дубликаты и ремастеры') + toggle('splitVersions', 'Различать ремиксы и версии') + num('cooldown', 'Пауза после пропуска, дней') + num('forgotten', 'Забытое через, дней'))}
-   ${group('Фильтр ИИ', range('ai') + '<p>Скрываем треки с оценкой от порога включительно. Учитываем оценки из импорта и твои отметки. Неоценённые треки пропускаем. Исключения — в настройках.</p>')}
-   ${group(
-     'Модели и обучение',
-     toggle('auto', 'Автоматические веса') +
-       toggle('feedback', 'Обновлять при реакциях') +
-       '<p>Сдвиг любого веса включает ручной режим. При переходе ползунком остальные веса сохраняются. Отключи переключатель, чтобы вернуть свои ручные значения.</p>' +
-       Object.keys(models)
-         .map((k) => range(k, true))
-         .join(''),
-   )}
-   ${group('Сила реакций', ['likeBoost', 'skipPenalty', 'dislikePenalty', 'repeatBoost', 'sessionBoost'].map((k) => range(k)).join(''))}
-   ${group(
-     'Пресеты',
-     '<input id="presetName" placeholder="Имя пресета">' +
-       btn('savePreset', 'bookmark', 'Сохранить пресет') +
-       presetNames
-         .map((k) => `<div class="spread">${e(k)}${ib('dropPreset', 'trash-2', 'Удалить', k)}</div>`)
-         .join(''),
-   )}
-  `,
-    btn('close', '', 'Отмена', 'plain') + btn('apply', 'check', 'Применить', 'primary'),
-  )
-  $$('dialog [data-key]').forEach(
-    (x) =>
-      (x.oninput = () => {
-        const k = x.dataset.key,
-          v =
-            x.type === 'checkbox'
-              ? x.checked
-              : ['range', 'number'].includes(x.type)
-                ? Number(x.value)
-                : x.value
-        if (k in models) {
-          if (draft.auto) draft.weights = { ...state.learned }
-          draft.weights[k] = v
-          draft.auto = false
-          $('[data-key=auto]').checked = false
-        } else if (k === 'auto') {
-          draft.auto = v
-          const active = v ? state.learned : draft.weights
-          for (const key of Object.keys(models)) {
-            sheet.querySelector('[data-key="' + key + '"]').value = active[key]
-            $('#v-' + key).textContent = active[key].toFixed(2)
-          }
-        } else draft[k] = v
-        if (x.type === 'range') {
-          $('#v-' + k).textContent = v.toFixed(2)
-          x.closest('label').querySelector('button')?.classList.remove('tinted')
+
+async function renderArtistPage() {
+  if (!activeArtist) return go('library')
+  await renderDetailTracksPage({
+    pageName: 'artist',
+    rootLabel: 'Artist',
+    title: activeArtist.name,
+    sub: activeArtist.count ? plural(activeArtist.count, 'track') : 'All library tracks',
+    cover: activeArtist.cover,
+    roundCover: true,
+    queryParams: { artist: activeArtist.name },
+    emptyText: 'No tracks found for this artist',
+    actionsHtml: `<button class="play-circle" data-act="playCollection" aria-label="Play all" title="Play all">${icon('play')}</button>
+      <button class="btn ghost" data-act="fromartist" data-id="${e(activeArtist.name)}">${icon('radio')}<span>Flow by artist</span></button>
+      <button class="btn ghost" data-act="artistRule" data-id="${e(activeArtist.name)}">${icon('shield')}<span>Rule</span></button>`,
+  })
+}
+
+// --- Screen 5: Search (In Library + Global Online Search + Ctrl/Cmd+K) ---
+async function renderSearch() {
+  disconnectScroll()
+  $('#view').innerHTML = `${renderTopbar('Search', searchTab === 'online' ? 'Online' : 'In Library')}
+    <div class="page-body">
+      <div class="big-search">
+        ${icon('search')}
+        <input id="pageSearch" type="search" value="${e(searchQuery)}" placeholder="Track, artist, or album…" aria-label="Search">
+        ${searchQuery ? ib('clearSearch', 'x', 'Clear') : ''}
+      </div>
+      <div class="utabs" role="tablist">
+        <button class="${searchTab === 'library' ? 'on' : ''}" data-act="searchTab" data-id="library">In Library</button>
+        <button class="${searchTab === 'online' ? 'on' : ''}" data-act="searchTab" data-id="online">Online</button>
+      </div>
+      <div id="searchBody" class="stack"></div>
+    </div>`
+
+  const inp = $('#pageSearch')
+  inp.focus()
+  inp.setSelectionRange(inp.value.length, inp.value.length)
+  inp.oninput = (ev) => {
+    searchQuery = ev.target.value
+    clearTimeout(saveDelay)
+    saveDelay = setTimeout(() => run(() => loadSearchResults(false)), searchTab === 'online' ? 350 : 180)
+  }
+  inp.onkeydown = (ev) => {
+    if (ev.key === 'Enter' && searchQuery.trim()) {
+      const term = searchQuery.trim()
+      searchHistory = [term, ...searchHistory.filter((x) => x.toLowerCase() !== term.toLowerCase())].slice(0, 10)
+      saveLS('f_search_hist', searchHistory)
+      run(() => loadSearchResults(false))
+    }
+  }
+  await loadSearchResults(false)
+}
+
+function renderOnlineRow(song, idx) {
+  const srcLabel = sourceShortLabels[song.source] || song.source || 'Online'
+  const dur = song.duration ? fmtTime(song.duration) : ''
+  const coverHtml = song.cover_url
+    ? `<span class="cover" style="${coverStyle(song.cover_url)}"></span>`
+    : `<span class="cover no-cover">${icon('music-2')}</span>`
+  return `<div class="row online-row">
+    <button class="row-pick" data-act="playOnline" data-id="${idx}">
+      ${coverHtml}
+      <span class="row-meta">
+        <span class="row-title-line"><b>${e(song.title)}</b></span>
+        <small>${e(song.artist)}${song.album ? ' · ' + e(song.album) : ''}</small>
+      </span>
+    </button>
+    <span class="source-tag">${e(srcLabel)}</span>
+    ${song.inLibrary ? '<span class="in-lib-badge">In library</span>' : ''}
+    ${dur ? `<time class="row-time badge">${dur}</time>` : ''}
+    <div class="online-acts">
+      <button class="btn tinted" data-act="addOnline" data-id="${idx}" ${song.inLibrary ? 'disabled' : ''}>${song.inLibrary ? 'Saved' : 'Add'}</button>
+    </div>
+  </div>`
+}
+
+async function loadSearchResults(append = false) {
+  const box = $('#searchBody')
+  if (!box || page !== 'search') return
+  const q = searchQuery.trim()
+  if (!q) {
+    disconnectScroll()
+    box.innerHTML = `<div class="section-block">
+      <div class="section-head"><strong>Recent searches</strong>${searchHistory.length ? `<button class="btn ghost" data-act="clearSearchHist">Clear</button>` : '<span class="kicker">0</span>'}</div>
+      ${
+        searchHistory.length
+          ? `<div class="hist-list">${searchHistory
+              .map(
+                (term, idx) =>
+                  `<div class="hist-item"><button class="hist-pick" data-act="applySearch" data-id="${e(term)}">${icon('history')}<span>${e(term)}</span></button>${ib('delSearchHist', 'x', 'Remove', String(idx))}</div>`,
+              )
+              .join('')}</div>`
+          : `<div class="empty-clean"><p>No recent searches yet.</p></div>`
+      }
+    </div>`
+    return
+  }
+
+  if (searchTab === 'online') {
+    const enabledSources = state.sources.filter((name) => state.permissions[name])
+    if (!enabledSources.length) {
+      disconnectScroll()
+      box.innerHTML = `<div class="empty-clean"><h3>No online sources enabled</h3><p>Enable at least one music source in Settings to search online.</p><button class="btn primary" data-act="go" data-id="settings">Open Settings</button></div>`
+      return
+    }
+    if (!append) {
+      const seq = ++searchSeq
+      disconnectScroll()
+      onlineLoading = true
+      onlineError = ''
+      onlineRows = []
+      onlineRendered = 0
+      box.innerHTML = `<div class="scroll-sentinel">${icon('loader', 'spin')}<span>Searching online…</span></div>`
+      try {
+        const res = await api('sources/search', { source: 'all', query: q })
+        if (seq !== searchSeq || page !== 'search' || searchTab !== 'online') return
+        onlineRows = res.rows || []
+      } catch (err) {
+        if (seq !== searchSeq || page !== 'search' || searchTab !== 'online') return
+        onlineError = err.message
+      } finally {
+        if (seq === searchSeq) onlineLoading = false
+      }
+      if (onlineError) {
+        box.innerHTML = `<div class="empty-clean"><h3>Search failed</h3><p>${e(onlineError)}</p></div>`
+        return
+      }
+      if (!onlineRows.length) {
+        box.innerHTML = `<div class="empty-clean"><h3>No matches online</h3><p>Try a different query or enable more sources in Settings.</p></div>`
+        return
+      }
+      const chunk = onlineRows.slice(0, 12)
+      onlineRendered = chunk.length
+      box.innerHTML = `<div class="track-list" id="onlineFeed">${chunk.map((s, i) => renderOnlineRow(s, i)).join('')}</div>${sentinelHtml(onlineRendered < onlineRows.length)}`
+    } else {
+      const feed = $('#onlineFeed')
+      const chunk = onlineRows.slice(onlineRendered, onlineRendered + 12)
+      if (feed) feed.insertAdjacentHTML('beforeend', chunk.map((s, i) => renderOnlineRow(s, onlineRendered + i)).join(''))
+      onlineRendered += chunk.length
+      if (onlineRendered >= onlineRows.length) $('[data-sentinel]')?.remove()
+    }
+    if (onlineRendered < onlineRows.length) attachInfiniteScroll(() => loadSearchResults(true))
+    else disconnectScroll()
+    return
+  }
+
+  const seq = append ? searchSeq : ++searchSeq
+  const nextOffset = append ? searchRows.length : 0
+  if (!append) disconnectScroll()
+  const r = await api('tracks?' + new URLSearchParams({ q, offset: nextOffset, limit: 50 }))
+  if (seq !== searchSeq || page !== 'search' || searchTab !== 'library') return
+  remember(r.rows)
+  if (append) searchRows.push(...r.rows)
+  else searchRows = r.rows
+  entries = searchRows
+  searchMore = r.more
+
+  if (!append) {
+    box.innerHTML = searchRows.length
+      ? `<div class="track-list" id="searchFeed">${searchRows.map((t, i) => renderRow(t, i)).join('')}</div>${sentinelHtml(searchMore)}`
+      : `<div class="empty-clean"><h3>No matches in library</h3><p>Try searching across your enabled online sources.</p><button class="btn primary" data-act="searchTab" data-id="online">Search Online</button></div>`
+  } else {
+    const feed = $('#searchFeed')
+    const startIdx = searchRows.length - r.rows.length
+    if (feed) feed.insertAdjacentHTML('beforeend', r.rows.map((t, i) => renderRow(t, startIdx + i)).join(''))
+    if (!searchMore) $('[data-sentinel]')?.remove()
+  }
+  if (searchMore) attachInfiniteScroll(() => loadSearchResults(true))
+  else disconnectScroll()
+}
+
+// --- Screen 6: History (GET /api/history with infinite scroll) ---
+function dayLabel(ts) {
+  const d = new Date(ts * 1000)
+  const now = new Date()
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startYesterday = startToday - 86400000
+  if (d.getTime() >= startToday) return 'Today'
+  if (d.getTime() >= startYesterday) return 'Yesterday'
+  return d.toLocaleDateString('en-US', { day: 'numeric', month: 'long' })
+}
+
+function buildHistoryGroupsHtml() {
+  const filtered = historyRows.filter((item) => {
+    if (historyFilter === 'all') return true
+    if (historyFilter === 'like') return item.track.liked
+    if (historyFilter === 'finish') return item.action === 'finish' || item.action === 'repeat'
+    if (historyFilter === 'skip') return item.action === 'skip'
+    return true
+  })
+  const groups = new Map()
+  for (const item of filtered) {
+    const label = dayLabel(item.at)
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label).push(item)
+  }
+  if (!groups.size) {
+    return `<div class="empty-clean"><h3>No listening history yet</h3><p>Tracks you play will show up here.</p></div>`
+  }
+  return [...groups.entries()]
+    .map(
+      ([day, items]) => `<div class="section-block">
+        <div class="section-head"><strong>${e(day)}</strong><span class="kicker">${items.length}</span></div>
+        <div class="track-list">${items
+          .map((x, i) =>
+            renderRow(x.track, i, {
+              showNum: false,
+              when: new Date(x.at * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+            }),
+          )
+          .join('')}</div>
+      </div>`,
+    )
+    .join('')
+}
+
+async function renderHistory(append = false) {
+  const reqGen = append ? gen : ++gen
+  if (!append) {
+    disconnectScroll()
+    const r = await api('history?offset=0&limit=50')
+    if (reqGen !== gen || page !== 'history') return
+    historyRows = r.rows
+    historyMore = r.more
+    remember(historyRows.map((x) => x.track))
+    entries = historyRows.map((x) => x.track)
+  }
+  const filters = { all: 'All', finish: 'Finished', like: 'Liked', skip: 'Skipped' }
+
+  if (!append || !$('#historyGroups')) {
+    $('#view').innerHTML = `${renderTopbar('History', filters[historyFilter], `<button class="btn ghost" data-act="go" data-id="listen">${icon('audio-lines')}<span>To player</span></button>`)}
+      <div class="page-body">
+        <div class="filter-strip">
+          ${Object.entries(filters)
+            .map(([k, label]) => `<button class="${historyFilter === k ? 'on' : ''}" data-act="histFilter" data-id="${k}">${label}</button>`)
+            .join('')}
+        </div>
+        <div id="historyGroups" class="stack" style="gap:28px">${buildHistoryGroupsHtml()}</div>
+        ${sentinelHtml(historyMore)}
+      </div>`
+  } else {
+    $('#historyGroups').innerHTML = buildHistoryGroupsHtml()
+    if (!historyMore) $('[data-sentinel]')?.remove()
+  }
+
+  if (historyMore) {
+    attachInfiniteScroll(async () => {
+      const r = await api(`history?offset=${historyRows.length}&limit=50`)
+      if (reqGen !== gen || page !== 'history') return
+      historyRows.push(...r.rows)
+      historyMore = r.more
+      remember(r.rows.map((x) => x.track))
+      entries = historyRows.map((x) => x.track)
+      $('#historyGroups').innerHTML = buildHistoryGroupsHtml()
+      if (!historyMore) {
+        $('[data-sentinel]')?.remove()
+        disconnectScroll()
+      }
+    })
+  } else {
+    disconnectScroll()
+  }
+}
+
+// --- Screen 7: Settings (General + External Sources + Analytics) ---
+const sourceTools = createSources({
+  api,
+  state: () => state,
+  modal,
+  sheet,
+  toast,
+  run,
+  btn,
+  e,
+  time: fmtTime,
+  update,
+  completed: async () => {
+    state = await api('state')
+    renderSidebar()
+    if (page === 'library') await loadLibrary(false)
+    else if (page === 'listen') renderListen()
+    else if (page === 'settings') await renderSettings()
+  },
+})
+
+function toggle(k, label, value = draft?.[k]) {
+  return `<label class="flat-row" style="cursor:pointer"><span>${label}</span><input type="checkbox" class="switch" data-key="${k}" ${value ? 'checked' : ''}></label>`
+}
+
+async function renderSettings() {
+  if (settingsTab === 'analytics' && !analysisData) {
+    analysisData = await api('analysis')
+    if (page !== 'settings') return
+  }
+
+  const tabs = { general: 'General', analytics: 'Analytics' }
+  const body =
+    settingsTab === 'analytics' && analysisData
+      ? `<div class="stack" style="gap:24px">
+          <div class="metrics-row">
+            <div><span class="kicker">Total tracks</span><strong>${state.stats.total}</strong></div>
+            <div><span class="kicker">Playable</span><strong>${state.stats.playable}</strong></div>
+            <div><span class="kicker">Favorites</span><strong>${state.stats.likes}</strong></div>
+            <div><span class="kicker">Plays</span><strong>${state.stats.plays}</strong></div>
+          </div>
+          <div class="grid-2">
+            <div>
+              <div class="section-head"><strong>Signal weights</strong><span class="kicker">${c.auto ? 'auto' : 'manual'}</span></div>
+              ${Object.entries(models)
+                .map(([k, name]) => {
+                  const m = analysisData.models[k]
+                  const v = (c.auto ? state.learned : c.weights)[k]
+                  return `<div class="signal-row">
+                    <span>${name}</span>
+                    <div class="signal-meter"><i style="width:${Math.min(100, v * 100)}%"></i></div>
+                    <span class="mono muted" style="text-align:right">${m.count} · ${m.count ? (m.error / m.count).toFixed(2) : '—'} <b style="color:var(--ink)">${v.toFixed(2)}</b></span>
+                  </div>`
+                })
+                .join('')}
+            </div>
+            <div>
+              <div class="section-head"><strong>Top genres (7 days)</strong><span class="kicker">now / prev</span></div>
+              <div class="flat-list">
+                ${analysisData.genres.map((x) => `<div class="flat-row"><span>${e(x.genre)}</span><span class="mono">${x.current} / ${x.previous}</span></div>`).join('') || '<div class="flat-row muted">No genre listening data yet.</div>'}
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary>Training history</summary>
+            <div class="flat-list">
+              <div class="flat-row"><span>Reset to default weights</span><button class="btn" data-act="rollback" data-id="0">Default weights</button></div>
+              ${analysisData.versions
+                .map(
+                  (x) =>
+                    `<div class="flat-row"><span>#${x.id} · ${actions[x.reason] || e(x.reason)}<small>${new Date(x.at * 1000).toLocaleString('en-US')}</small></span><button class="btn ghost" data-act="rollback" data-id="${x.id}">Restore</button></div>`,
+                )
+                .join('')}
+            </div>
+          </details>
+        </div>`
+      : `<div class="stack" style="gap:24px">
+          <div class="flat-list">
+            <div class="flat-row"><div><div>Flow settings</div><small>Sound profile, familiarity, AI filter, weights, and presets</small></div><button class="btn" data-act="tune">Configure</button></div>
+          </div>
+          ${sourceTools.settings(toggle)}
+          <div class="box stack">
+            <div class="spread"><h2>Artists</h2><button class="btn ghost" data-act="rules">Add rule</button></div>
+            <p>Block removes an artist from Flow. Allowlist disables the AI filter for them.</p>
+            <div class="flat-list">
+              ${Object.entries(state.rules)
+                .map(([k, v]) => `<div class="flat-row"><span><b>${e(k)}</b> <small>${v === 'block' ? 'Blocked' : 'Allowlisted'}</small></span>${ib('unrule', 'x', 'Remove rule', k)}</div>`)
+                .join('') || '<div class="flat-row muted">No rules yet</div>'}
+            </div>
+          </div>
+          <div class="box stack">
+            <h2>Storage</h2>
+            <p>Audio is available for ${state.stats.playable} of ${state.stats.total} tracks. Cache limit: ${state.cache} MB.</p>
+            <label class="flat-row"><span>Prefetch upcoming tracks</span><select class="compact-select" id="prefetch">${Array.from({ length: state.maxPrefetch + 1 }, (_, n) => `<option value="${n}" ${state.prefetch === n ? 'selected' : ''}>${n || 'Off'}</option>`).join('')}</select></label>
+            <div class="wrap"><button class="btn" data-act="import">Import</button>${state.password ? '<button class="btn danger" data-act="logout">Sign out</button>' : ''}</div>
+          </div>
+        </div>`
+
+  $('#view').innerHTML = `${renderTopbar('Settings', tabs[settingsTab])}
+    <div class="page-body">
+      <div class="utabs" role="tablist">
+        ${Object.entries(tabs)
+          .map(([k, label]) => `<button class="${settingsTab === k ? 'on' : ''}" data-act="settingsTab" data-id="${k}">${label}</button>`)
+          .join('')}
+      </div>
+      ${body}
+    </div>`
+
+  const depth = $('#prefetch')
+  if (depth) {
+    depth.onchange = () =>
+      run(async () => {
+        depth.disabled = true
+        try {
+          state = await api('settings', { prefetch: Number(depth.value) })
+          prefetchQueue()
+          toast('Prefetch setting saved')
+        } finally {
+          depth.value = state.prefetch
+          depth.disabled = false
         }
-      }),
-  )
-}
-function settings() {
-  $('#view').innerHTML =
-    `<div class="stack"><section class="box stack"><h2>Моя волна</h2><p>Звучание, знакомость, фильтр ИИ, алгоритмы и пресеты.</p>
-   ${btn('tune', 'sliders-horizontal', 'Настроить волну', 'tinted')}</section>
-   <section class="box stack"><h2>Внешние источники</h2><p>История и реакции остаются на сервере. Запросы отправляются при использовании разрешённого источника.</p>
-   ${toggle('listenbrainz', 'ListenBrainz · названия и исполнители', !!state.permissions.listenbrainz)}
-   ${toggle('jamendo', 'Jamendo · запросы и потоковое аудио', !!state.permissions.jamendo)}
-   ${toggle('youtube', 'YouTube · поиск и встроенный плеер', !!state.permissions.youtube)}
-   <p>Jamendo · ${state.jamendo ? 'подключён' : 'нет Client ID'} · Google Диск / папка · ${state.cloud ? 'подключена' : 'не настроена'}</p>
-   ${btn('external', 'globe', 'Поиск по источникам')}</section>
-   <section class="box stack"><h2>Исполнители</h2><p>Блокировка исключает исполнителя из волн. Белый список отключает для него фильтр ИИ.</p>
-   ${Object.entries(state.rules)
-     .map(
-       ([k, v]) =>
-         `<div class="spread"><b>${e(k)}</b><small>${v === 'block' ? 'Блокировка' : 'Белый список'}</small>${ib('unrule', 'x', 'Удалить правило', k)}</div>`,
-     )
-     .join('')}
-   ${btn('rules', 'user-round-plus', 'Добавить правило')}</section>
-   <section class="box stack"><h2>Хранилище</h2><p>Аудио доступно для ${state.stats.playable} из ${state.stats.total} треков. Лимит кеша подключённой папки — ${state.cache} МБ. Файлы, загруженные вручную, не вытесняются.</p>
-   ${btn('import', 'upload', 'Импортировать')}${state.password ? btn('logout', 'log-out', 'Выйти') : ''}</section></div>`
-  $$('#view [data-key]').forEach(
-    (el) =>
-      (el.onchange = () =>
-        run(async () => {
+      })
+  }
+  $$('#view [data-key]').forEach((el) => {
+    el.onchange = () =>
+      run(async () => {
+        const controls = $$('#view [data-key]')
+        controls.forEach((input) => (input.disabled = true))
+        try {
           state = await api('settings', {
             permissions: { ...state.permissions, [el.dataset.key]: el.checked },
           })
-          toast('Разрешения сохранены')
-        })),
-  )
-}
-async function analytics() {
-  const a = await api('analysis')
-  if (page !== 'analytics') return
-  $('#view').innerHTML =
-    `<section class="box stack"><h2>Модели</h2><p>${c.auto ? 'Автоматические' : 'Ручные'} веса · реакции на треки, где использован сигнал. Ошибка — средний квадрат отклонения от реакции, меньше лучше.</p>
-    ${Object.entries(models)
-      .map(([k, name]) => {
-        const m = a.models[k],
-          v = (c.auto ? state.learned : c.weights)[k]
-        return `<div><div class="spread"><b>${name}</b><b class="hot">${v.toFixed(2)}</b></div><progress max="1" value="${v}"></progress>
-      <small>Реакций ${m.count} · Лайков ${m.likes} · Скипов ${m.skips} · Ошибка ${m.count ? (m.error / m.count).toFixed(3) : '—'}</small></div>`
+          toast('Permissions saved')
+        } finally {
+          controls.forEach((input) => {
+            input.checked = !!state.permissions[input.dataset.key]
+            input.disabled = false
+          })
+        }
       })
-      .join('')}
-    ${btn('tune', 'sliders-horizontal', 'Настроить')}</section>
-    <section class="box stack"><h2>Жанры за неделю</h2><p>Дослушивания за последние 7 дней и предыдущие 7 дней.</p>
-    ${a.genres.map((x) => `<div class="spread">${e(x.genre)}<b>${x.current} / ${x.previous}</b></div>`).join('') || '<p>Пока нет прослушиваний с жанрами.</p>'}</section>
-    ${group('История обучения', btn('rollback', 'rotate-ccw', 'Исходные веса', '', '0') + a.versions.map((x) => `<div class="spread"><span>№${x.id} · ${actions[x.reason] || e(x.reason)}<br><small>${new Date(x.at * 1000).toLocaleString('ru')}</small></span>${btn('rollback', '', 'Вернуть', '', x.id)}</div>`).join(''))}
-    ${group('Последние действия', a.history.map((x) => `<div><b>${e(title(x))}</b><p>${actions[x.action]} · ${new Date(x.at * 1000).toLocaleString('ru')}</p></div>`).join('') || '<p>Пока нет действий</p>')}`
-}
-function menu(t) {
-  const b = (act, ic, label = actions[act]) => btn(act, ic, label, '', t.id)
-  modal(
-    t.title,
-    `<p>${e(t.artist)} · ${e(t.meta.album || '')}${t.playable ? '' : ' Только метаданные'}</p>
-  <div class="menu">
-   ${t.playable ? b('pick', 'play', 'Воспроизвести') + b('enqueue', 'list-end', 'В конец очереди') : b('attach', 'upload', 'Привязать аудиофайл')}
-   ${b('why', 'info', 'Почему этот трек?')}${b('addTo', 'list-plus', 'В плейлист')}${pid ? b('removeFrom', 'list-minus', 'Убрать из плейлиста') : ''}
-   ${b('fromtrack', 'radio', 'Волна по треку')}${btn('fromartist', 'mic', 'Волна по артисту', '', t.artist)}
-   ${b('similar', 'compass', 'Найти похожие · ListenBrainz')}
-   ${state.permissions.youtube && t.meta.youtube ? b('video', 'play', 'Смотреть на YouTube') : ''}
-   ${state.permissions.youtube ? `<a class="btn" rel="noreferrer" target="_blank" href="https://www.youtube.com/results?search_query=${encodeURIComponent(title(t))}">Найти на YouTube ↗</a>` : ''}
-   ${t.meta.share ? `<a class="btn" target="_blank" rel="noreferrer" href="${e(t.meta.share)}">Открыть в Jamendo ↗</a>` : ''}
-   ${b(t.liked ? 'unlike' : 'like', 'heart')}${b(t.disliked ? 'restore' : 'dislike', 'thumbs-down')}${b('more', 'plus')}${b('less', 'minus')}${b('later', 'moon')}${b('known', 'check')}${b(t.reported ? 'unreport' : 'report', 'bot')}
-   ${b('rules', 'shield', 'Правило для артиста')}${b('edit', 'pencil', 'Изменить признаки')}</div>`,
-  )
-}
-function why(t) {
-  const w = t.why
-  modal(
-    'Почему этот трек?',
-    `<h3>${e(title(t))}</h3>${
-      w
-        ? `<p>${w.fresh ? 'Незнакомый' : 'Знакомый'} · итог ${w.score.toFixed(3)} с учётом случайного исследования. До него — ${w.affinity.toFixed(3)}.</p>
-  <p>Оценка сигнала × эффективный вес</p>
-  ${
-    Object.entries(w.features)
-      .map(
-        ([k, v]) =>
-          `<div class="spread">${models[k]}<b>${v.toFixed(2)} × ${w.weights[k].toFixed(2)}</b></div>`,
-      )
-      .join('') || '<p>Холодный старт · недостаточно признаков.</p>'
-  }`
-        : '<p>Выбран из коллекции вручную.</p>'
-    }
-  <p>Источник · ${e(t.origin)}<br>ИИ · ${t.reported ? '1.00, твоя отметка' : t.meta.ai != null ? t.meta.ai + ' ' + e(t.meta.aiReason || 'оценка из метаданных') : 'нет оценки'}</p>`,
-  )
-}
-function edit(t) {
-  const fields = {
-    genre: 'Жанр',
-    language: 'Язык',
-    year: 'Год',
-    energy: 'Энергичность',
-    valence: 'Настроение',
-    popularity: 'Популярность',
-    ai: 'Подозрение на ИИ',
-    aiReason: 'Причина',
-    youtube: 'YouTube · ID видео (11 символов)',
-  }
-  modal(
-    'Признаки трека',
-    `<p>${e(title(t))}</p><form id="attrs" class="stack">
-  ${Object.entries(fields)
-    .map(
-      ([k, v]) =>
-        `<label>${v}<input name="${k}" ${['energy', 'valence', 'ai', 'popularity'].includes(k) ? 'type="number" min="0" max="1" step="0.01" placeholder="0–1"' : ''} value="${e(t.meta[k])}"></label>`,
-    )
-    .join('')}
-  <label>Вокал<select name="vocals">${['', 'Мужской', 'Женский', 'Инструментал'].map((v) => `<option value="${v}" ${t.meta.vocals === v ? 'selected' : ''}>${v || 'Неизвестно'}</option>`).join('')}</select></label><button class="primary">Сохранить</button></form>`,
-  )
-  $('#attrs').onsubmit = (evt) => {
-    evt.preventDefault()
-    run(async () => {
-      const u = await api('attributes', { id: t.id, meta: Object.fromEntries(new FormData(evt.target)) })
-      update(u)
-      sheet.close()
-      toast('Признаки обновлены')
-    })
-  }
-}
-function update(t) {
-  for (const x of [current, lookup.get(t.id), ...entries, ...queue, ...findings])
-    if (x?.id === t.id) Object.assign(x, t)
-  for (const row of $$('[data-track="' + t.id + '"]')) row.outerHTML = rows([lookup.get(t.id) || t])
-  if (current?.id === t.id) player()
-}
-let revision = 0,
-  cycle = [],
-  finished = false,
-  seekCount = 0
-let restoredRanges = [],
-  pendingRefill = null,
-  awaitingNext = false,
-  transientFailures = 0,
-  offlineResume = null
-const recentIds = () => [...past.slice(-99), current].filter(Boolean).map((t) => t.id)
-
-function refill(reset = false) {
-  if (!waveMode) return
-  const rev = ++revision
-  if (reset) cycle = recentIds()
-  const pending = requestWave(true, cycle.slice(-1500), recentIds())
-    .then((r) => {
-      if (rev !== revision || !waveMode) return
-      const pinned = queue.filter((t) => t.queuedByUser)
-      const omitted = new Set([...cycle, ...pinned.map((t) => t.id)])
-      queue = [...r.rows.filter((t) => !omitted.has(t.id)), ...pinned]
-      remember(queue)
-      showQueue()
-    })
-    .finally(() => {
-      if (pendingRefill !== pending) return
-      pendingRefill = null
-      if (awaitingNext && waveMode && rev === revision) {
-        awaitingNext = false
-        if (queue.length) play(queue.shift())
-        else toast('Больше подходящих треков нет')
-      }
-    })
-  pendingRefill = pending
-  return pending
-}
-
-function stopWave() {
-  waveMode = false
-  awaitingNext = false
-  pendingRefill = null
-  revision++
-}
-
-async function launch() {
-  if (!state.stats.playable) return importDialog()
-  stopWave()
-  context = []
-  cycle = []
-  past = []
-  waveMode = true
-  const rev = ++revision
-  const r = await requestWave(true).catch((err) => {
-    if (rev === revision) stopWave()
-    throw err
   })
-  if (rev !== revision) return
-  if (!r.rows.length) {
-    waveMode = false
-    modal(
-      'Нет подходящего аудио',
-      `<p>Без файлов: ${r.stats.missing || 0}. Отсеяно по знакомости: ${r.stats.familiar || 0}. Остальные ограничения: ${(r.stats.ai || 0) + (r.stats.filter || 0) + (r.stats.hidden || 0) + (r.stats.spacing || 0)}.</p>
-    ${btn('tune', 'sliders-horizontal', 'Изменить параметры', 'primary')}${btn('go', 'compass', 'Открыть рекомендации', '', 'find')}${btn('import', 'upload', 'Загрузить аудио')}`,
-    )
-    return
-  }
-  remember(r.rows)
-  queue = r.rows
-  play(queue.shift(), true)
 }
-function renderUpNext() {
-  const slot = sheet.querySelector('#upNext')
-  if (!slot) return
-  const next = queue[0]
-  slot.textContent = next ? 'Далее · ' + title(next) : pendingRefill ? 'Подбираем треки…' : 'Конец очереди'
+
+async function go(p) {
+  popover.close()
+  disconnectScroll()
+  page = p
+  sheet.close()
+  window.scrollTo(0, 0)
+  if (p !== 'album') activeAlbum = null
+  if (p !== 'artist') activeArtist = null
+  if (p !== 'library' && p !== 'playlist') pid = ''
+  renderSidebar()
+  syncAmbient()
+  renderMiniPlayer()
+  if (p === 'listen') renderListen()
+  if (p === 'flow') renderFlowPage()
+  if (p === 'library') await renderLibrary()
+  if (p === 'playlist') await renderPlaylistPage()
+  if (p === 'album') await renderAlbumPage()
+  if (p === 'artist') await renderArtistPage()
+  if (p === 'search') await renderSearch()
+  if (p === 'history') await renderHistory(false)
+  if (p === 'settings') await renderSettings()
 }
-function openPlayer() {
-  modal('Сейчас играет', '<div id="nowPlaying" class="stack"></div>')
-  renderPlayerSheet()
-  progress()
-}
-function renderPlayerSheet() {
-  const el = sheet.querySelector('#nowPlaying')
-  if (!el || !sheet.open || !current) return
-  const t = current
-  const art = artwork(Object.keys(modes).indexOf(c.mode))
-  const controls = `${ib('prev', 'skip-back', 'Назад')}${btn('pause', audio.paused ? 'play' : 'pause', '', 'white circle', '', audio.paused ? 'Слушать' : 'Пауза')}${ib('next', 'skip-forward', 'Дальше')}`
-  const reactions = `${ib(t.disliked ? 'restore' : 'dislike', 'thumbs-down', t.disliked ? 'Вернуть' : 'Не нравится', t.id, t.disliked ? 'hot' : '')}
-   ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Убрать лайк' : 'Нравится', t.id, t.liked ? 'hot' : '')}
-   ${btn('more', 'circle-plus', 'Больше такого', 'tinted', t.id)}
-   ${ib('menu', 'ellipsis', 'Ещё', t.id)}`
-  if (el.dataset.id !== String(t.id)) {
-    el.dataset.id = t.id
-    el.innerHTML = `
-    <div class="record-art" style="--h:${hue(t)}"><img alt="" src="${art}"></div>
-    <div><h2 class="ellipsis">${e(t.title)}</h2><p class="ellipsis">${e(t.artist)}</p></div>
-    <div><input id="fullSeek" aria-label="Перемотка" type="range" min="0" max="1" step=".001">
-    <div class="spread"><small id="fullElapsed"></small><small id="fullEnd"></small></div></div>
-    <div id="fullControls" class="flex"></div><div id="fullReactions" class="spread"></div>
-    <button id="upNext" class="ellipsis" data-act="queue"></button>`
-    el.querySelector('#fullSeek').oninput = (evt) => seek(audio, evt.target.value * audio.duration)
-  }
-  el.querySelector('#fullControls').innerHTML = controls
-  el.querySelector('#fullReactions').innerHTML = reactions
-  renderUpNext()
-}
-function player() {
-  const t = current,
-    el = $('#player')
-  if (!t) {
-    el.hidden = true
-    return
-  }
-  el.hidden = false
-  renderPlayerSheet()
-  el.innerHTML = `<div class="row grow">${cover(t, 'expand')}<button class="textbtn grow" data-act="expand" data-id="${t.id}"><b class="ellipsis">${e(t.title)}</b><small class="ellipsis">${e(t.artist)}</small></button>
-   ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Убрать лайк' : 'Нравится', t.id, t.liked ? 'hot' : '')}</div>
-   <div><div class="transport flex">${ib('prev', 'skip-back', 'Назад', '', 'desktop')}${btn('pause', audio.paused ? 'play' : 'pause', '', 'white circle', '', audio.paused ? 'Слушать' : 'Пауза')}${ib('next', 'skip-forward', 'Дальше')}</div>
-   <div class="seek"><span id="elapsed">0:00</span><input id="seek" type="range" aria-label="Позиция" min="0" max="1" step="0.001" value="0"><span id="end">0:00</span></div></div>
-   <div class="extras row">${ib('dislike', 'thumbs-down', 'Не нравится', t.id, 'desktop')}${ib('more', 'circle-plus', 'Больше такого', t.id, 'desktop')}${ib('menu', 'ellipsis', 'Ещё', t.id)}</div>`
-  $('#seek').oninput = (evt) => {
-    seek(audio, evt.target.value * audio.duration)
-  }
-  progress()
-}
+
+// --- Mini-Player & Progress ---
 function fraction() {
   return audio.duration ? Math.min(1, audio.currentTime / audio.duration) : 0
 }
+
+function renderMiniPlayer() {
+  const el = $('#player')
+  if (!current || page === 'listen') {
+    el.hidden = true
+    return
+  }
+  const t = current
+  const loading = preparingIds.has(t.id) || t.storage === 'streaming'
+  el.hidden = false
+  el.style.setProperty('--p', fraction() * 100 + '%')
+  el.innerHTML = `<div class="mini-progress"><i></i></div>
+    ${coverEl(t)}
+    <button class="mini-track-btn" data-act="go" data-id="listen" aria-label="Open player">
+      <b class="ellipsis">${e(t.title)}</b>
+      <small class="ellipsis">${loading ? 'Loading track…' : e(t.artist)}</small>
+    </button>
+    ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Remove like' : 'Like', t.id, 'hide-mobile ' + (t.liked ? 'liked' : ''))}
+    <button class="mini-play solid" data-act="pause" aria-label="${audio.paused ? 'Play' : 'Pause'}">${icon(loading ? 'loader' : audio.paused ? 'play' : 'pause', loading ? 'spin' : '')}</button>
+    ${ib('next', 'skip-forward', 'Next')}`
+}
+
 function progress() {
-  if (!$('#seek')) return
-  $('#elapsed').textContent = time(audio.currentTime)
-  $('#end').textContent = time(audio.duration)
-  $('#seek').value = fraction()
-  if (sheet.open && $('#fullSeek')) {
-    $('#fullElapsed').textContent = time(audio.currentTime)
-    $('#fullEnd').textContent = time(audio.duration)
-    $('#fullSeek').value = fraction()
+  const frac = fraction()
+  const p = frac * 100 + '%'
+  if ($('#heroSeek')) $('#heroSeek').style.setProperty('--p', p)
+  if ($('#elapsed') && current && !preparingIds.has(current.id) && current.storage !== 'streaming')
+    $('#elapsed').textContent = fmtTime(audio.currentTime)
+  if ($('#end') && Number.isFinite(audio.duration)) $('#end').textContent = fmtTime(audio.duration)
+  if ($('#seek')) $('#seek').value = frac
+  if (!$('#player').hidden) $('#player').style.setProperty('--p', p)
+}
+
+// --- Playback, On-Demand Streaming, Prefetch, Wave & Feedback ---
+let revision = 0
+let cycle = []
+let finished = false
+let seekCount = 0
+let restoredRanges = []
+let pendingRefill = null
+let awaitingNext = false
+let transientFailures = 0
+let offlineResume = null
+let lastWrite = Promise.resolve()
+
+const recentIds = () => [...past.slice(-99), current].filter(Boolean).map((t) => t.id)
+
+function updateTrackIcons(id) {
+  const t = current?.id === id ? current : lookup.get(id)
+  if (!t) return
+  if (current?.id === id) {
+    renderMiniPlayer()
+    if (page === 'listen') renderListen()
+  }
+  for (const row of $$('[data-track="' + id + '"]')) rerenderRowEl(row)
+}
+
+const prefetchQueue = createPrefetcher({
+  api,
+  audio,
+  state: () => state,
+  queue: () => queue,
+  current: () => current,
+  onStart: (id) => {
+    preparingIds.add(id)
+    updateTrackIcons(id)
+  },
+  onDone: (id, cached) => {
+    preparingIds.delete(id)
+    if (cached) {
+      api('track/' + id)
+        .then(update)
+        .catch(() => updateTrackIcons(id))
+    } else {
+      updateTrackIcons(id)
+    }
+  },
+})
+
+function update(t) {
+  for (const x of [current, lookup.get(t.id), ...entries, ...queue, ...past, ...searchRows]) {
+    if (x?.id === t.id) Object.assign(x, t)
+  }
+  for (const item of historyRows) {
+    if (item.track?.id === t.id) Object.assign(item.track, t)
+  }
+  lookup.set(t.id, lookup.get(t.id) || t)
+  if (current?.id === t.id) {
+    syncPlaybackUI()
+  } else {
+    for (const row of $$('[data-track="' + t.id + '"]')) rerenderRowEl(row)
   }
 }
+
+async function safePlay() {
+  try {
+    await audio.play()
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'NotSupportedError') return
+    if (err?.name === 'NotAllowedError') toast('Press play in the player')
+    else throw err
+  }
+}
+
+function pollStreamingTrack(trackId) {
+  if (streamingPolls.has(trackId)) return
+  let attempts = 0
+  const tick = async () => {
+    attempts++
+    try {
+      const fresh = await api('track/' + trackId)
+      update(fresh)
+      if (fresh.storage !== 'streaming' || attempts >= 60) {
+        streamingPolls.delete(trackId)
+        return
+      }
+      streamingPolls.set(trackId, setTimeout(tick, 1500))
+    } catch {
+      streamingPolls.delete(trackId)
+    }
+  }
+  streamingPolls.set(trackId, setTimeout(tick, 1500))
+}
+
+async function prepareTrack(t, playAfter = false, expectedGen = playGen) {
+  if (!state.canDownload) {
+    if (!t.playable) return sourceTools.enqueue([t])
+    return false
+  }
+  failedIds.delete(t.id)
+  preparingIds.add(t.id)
+  update(t)
+  try {
+    const res = await api('prepare/' + t.id, { protect: queue.slice(0, 10).map((x) => x.id) })
+    preparingIds.delete(t.id)
+    if (res.track) {
+      remember([res.track])
+      update(res.track)
+      t = lookup.get(t.id) || res.track
+    }
+    if (res.streaming) pollStreamingTrack(t.id)
+    if (!res.ready && !t.playable) {
+      failedIds.add(t.id)
+      update(t)
+      if (!playAfter || expectedGen === playGen) toast('Failed to download · ' + t.title)
+      return false
+    }
+    if (playAfter && expectedGen === playGen) startAudio(t, null, expectedGen)
+    return true
+  } catch (err) {
+    preparingIds.delete(t.id)
+    failedIds.add(t.id)
+    update(t)
+    if (!playAfter || expectedGen === playGen) toast(err.message)
+    return false
+  }
+}
+
+function startAudio(t, restore = null, expectedGen = playGen) {
+  if (expectedGen !== playGen) return
+  audio.src = '/api/play/' + t.id
+  audio.onloadedmetadata = () => {
+    if (expectedGen !== playGen) return
+    if (restore !== null && Number.isFinite(audio.duration)) {
+      audio.currentTime = Math.min(restore, Math.max(0, audio.duration - 0.5))
+      progress()
+    }
+  }
+  if (restore === null) safePlay().catch((err) => toast(err.message))
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title,
+      artist: t.artist,
+      album: t.meta?.album || 'Muse',
+      artwork: t.cover ? [{ src: t.cover }] : [],
+    })
+  }
+  document.title = `Muse · ${t.title} — ${t.artist}`
+  syncPlaybackUI()
+  prefetchQueue()
+}
+
 function play(t, back = false, restore = null, ranges = []) {
   if (!t) return
-  if (current && !back) past.push(current)
+  const myGen = ++playGen
+  if (current && !back && current.id !== t.id) past.push(current)
   if (past.length > 150) past.shift()
   awaitingNext = false
   transientFailures = 0
@@ -865,51 +1640,38 @@ function play(t, back = false, restore = null, ranges = []) {
   restoredRanges = ranges || []
   current = t
   finished = false
+  playLogged = restore !== null
   seekCount = 0
   trackTimer = 0
   cycle.push(t.id)
   if (cycle.length > 1500) cycle.shift()
   remember([t])
-  audio.src = '/api/play/' + t.id
-  audio.onloadedmetadata = () => {
-    if (restore !== null && Number.isFinite(audio.duration)) {
-      audio.currentTime = Math.min(restore, Math.max(0, audio.duration - 0.5))
-      progress()
-    }
+
+  if (!t.playable && state.canDownload && restore === null) {
+    syncPlaybackUI()
+    run(() => prepareTrack(t, true, myGen))
+  } else {
+    startAudio(t, restore, myGen)
   }
-  if (restore === null)
-    audio.play().catch((err) => {
-      if (err.name === 'NotAllowedError') toast('Нажми воспроизведение в плеере')
-    })
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.title,
-      artist: t.artist,
-      album: t.meta.album || 'Фаза',
-    })
-  }
-  player()
-  showQueue()
-  if (restore === null && waveMode && queue.length < 3 && !pendingRefill) run(() => refill())
+  if (restore === null && waveMode && queue.length < 4 && !pendingRefill) run(() => refill())
 }
+
 function previous() {
   if (audio.currentTime > 4 || !past.length) {
     audio.currentTime = 0
     return
   }
-  queue.unshift({ ...current, queuedByUser: true })
+  if (current) queue.unshift({ ...current, queuedByUser: true })
   play(past.pop(), true)
 }
-// Take a synchronous snapshot before replacing the audio source. Serialize writes so that a
-// delayed pause or checkpoint cannot undo a later skip, dislike, or completed listen.
-let lastWrite = Promise.resolve()
+
 function feedback(t, act, heard = coverage(audio, restoredRanges)) {
   const payload = {
     ...(act === 'progress' && t === current
       ? {
           position: audio.currentTime,
           ranges: heard.ranges,
-          queue: queue.slice(0, 30).map((t) => t.id),
+          queue: queue.slice(0, 30).map((x) => x.id),
           wave: waveMode,
         }
       : {}),
@@ -923,15 +1685,16 @@ function feedback(t, act, heard = coverage(audio, restoredRanges)) {
   lastWrite = pending.catch(() => {})
   return pending.then((result) => {
     state.learned = result.learned
-    // Avoid replacing controls during a scrub gesture on every periodic checkpoint.
-    if (act !== 'progress') update(result.track)
+    if (act !== 'progress' && act !== 'play') update(result.track)
   })
 }
+
 function checkpoint() {
   if (!current || finished || audio.ended || audio.error || !audio.currentTime || !navigator.onLine) return
   trackTimer = Date.now()
-  feedback(current, 'progress').catch((err) => toast(err.message))
+  feedback(current, 'progress').catch(() => {})
 }
+
 function advance(skip = true) {
   if (!current) return
   if (skip && !finished) {
@@ -945,17 +1708,20 @@ function advance(skip = true) {
     const active = waveMode
     run(async () => {
       await recorded
-      if (early && active && waveMode && queue.length > 1 && !pendingRefill) await refill()
+      if (active && waveMode && queue.length < 4 && !pendingRefill) await refill()
     })
+  } else if (waveMode && queue.length < 4 && !pendingRefill) {
+    run(() => refill())
   }
   if (queue.length) play(queue.shift())
   else {
     finished = true
     audio.pause()
     if (waveMode && pendingRefill) awaitingNext = true
-    else toast('Очередь закончилась')
+    else toast('End of queue')
   }
 }
+
 function pause() {
   if (!audio.paused) {
     audio.pause()
@@ -971,34 +1737,86 @@ function pause() {
     finished = false
     restoredRanges = []
   }
-  run(() => audio.play())
+  run(() => safePlay())
 }
-audio.onseeking = () => {
-  seekCount++
+
+function stopWave() {
+  waveMode = false
+  awaitingNext = false
+  pendingRefill = null
+  revision++
 }
-audio.onplaying = () => {
-  transientFailures = 0
-  player()
+
+async function requestWave(playAudio, exclude = [], tail = []) {
+  return api('wave', {
+    cfg: c,
+    audio: playAudio,
+    onDemand: Boolean(playAudio && state.canDownload),
+    exclude,
+    tail,
+    context,
+  })
 }
-audio.onpause = () => {
-  player()
-  checkpoint()
+
+function refill(reset = false) {
+  if (!waveMode) return
+  const rev = ++revision
+  if (reset) cycle = recentIds()
+  const pending = requestWave(true, cycle.slice(-1500), recentIds())
+    .then((r) => {
+      if (rev !== revision || !waveMode) return
+      const pinned = queue.filter((t) => t.queuedByUser)
+      const keepCount = reset ? 0 : Math.max(state.prefetch || 5, 5)
+      const kept = reset ? [] : queue.filter((t) => !t.queuedByUser).slice(0, keepCount)
+      const omitted = new Set([...cycle, ...pinned.map((t) => t.id), ...kept.map((t) => t.id)])
+      const incoming = r.rows.filter((t) => !omitted.has(t.id))
+      queue = [...kept, ...incoming, ...pinned]
+      remember(queue)
+      if (page === 'listen') renderListen()
+    })
+    .finally(() => {
+      if (pendingRefill !== pending) return
+      pendingRefill = null
+      if (awaitingNext && waveMode && rev === revision) {
+        awaitingNext = false
+        if (queue.length) play(queue.shift())
+        else toast('No more matching tracks')
+      }
+    })
+  pendingRefill = pending
+  return pending
 }
-audio.ontimeupdate = () => {
-  progress()
-  if (!audio.paused && (!trackTimer || Date.now() - trackTimer > 20000)) checkpoint()
+
+async function launch() {
+  if (!state.stats.playable && !state.canDownload) await refresh()
+  if (!state.stats.playable && !state.canDownload) return importDialog()
+  stopWave()
+  context = []
+  cycle = []
+  past = []
+  waveMode = true
+  playContext = { type: 'flow', name: modes[c.mode][0], id: null }
+  const rev = ++revision
+  const r = await requestWave(true).catch((err) => {
+    if (rev === revision) stopWave()
+    throw err
+  })
+  if (rev !== revision) return
+  if (!r.rows.length) {
+    waveMode = false
+    modal(
+      'No matching audio',
+      `<p>Missing files: ${r.stats.missing || 0}. Filtered by familiarity: ${r.stats.familiar || 0}.</p>
+      <div class="wrap"><button class="btn primary" data-act="tune">Adjust settings</button><button class="btn" data-act="import">Upload audio</button></div>`,
+    )
+    return
+  }
+  remember(r.rows)
+  queue = r.rows
+  play(queue.shift(), true)
+  await go('listen')
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) checkpoint()
-})
-window.addEventListener('pagehide', checkpoint)
-audio.onended = () => {
-  const heard = coverage(audio, restoredRanges)
-  const action = heard.fraction < 0.95 ? 'leave' : current.plays ? 'repeat' : 'finish'
-  finished = true
-  feedback(current, action, heard).catch((err) => toast(err.message))
-  advance(false)
-}
+
 function retryOffline() {
   if (!offlineResume || !navigator.onLine) return
   const { position, ranges } = offlineResume
@@ -1006,9 +1824,36 @@ function retryOffline() {
   restoredRanges = ranges
   audio.onloadedmetadata = () => seek(audio, position)
   audio.load()
-  run(() => audio.play())
+  run(() => safePlay())
 }
-window.addEventListener('online', retryOffline)
+
+audio.onseeking = () => {
+  seekCount++
+}
+audio.onplaying = () => {
+  transientFailures = 0
+  if (current && !playLogged) {
+    playLogged = true
+    feedback(current, 'play', { fraction: 0, ranges: [] }).catch(() => {})
+  }
+  syncPlaybackUI()
+  prefetchQueue()
+}
+audio.onpause = () => {
+  syncPlaybackUI()
+  checkpoint()
+}
+audio.ontimeupdate = () => {
+  progress()
+  if (!audio.paused && (!trackTimer || Date.now() - trackTimer > 20000)) checkpoint()
+}
+audio.onended = () => {
+  const heard = coverage(audio, restoredRanges)
+  const act = heard.fraction < 0.95 ? 'leave' : current.plays ? 'repeat' : 'finish'
+  finished = true
+  feedback(current, act, heard).catch(() => {})
+  advance(false)
+}
 audio.onerror = () => {
   if (!current || !audio.error) return
   if (!navigator.onLine || audio.error.code === MediaError.MEDIA_ERR_NETWORK) {
@@ -1018,15 +1863,339 @@ audio.onerror = () => {
       setTimeout(() => {
         if (pending === offlineResume) retryOffline()
       }, 1000 * transientFailures)
-    } else toast('Связь прервалась. Очередь сохранена.')
-    player()
+    } else toast('Connection lost. Queue saved.')
+    renderMiniPlayer()
     return
   }
   const name = current.title
+  failedIds.add(current.id)
   advance(false)
-  toast('Аудио недоступно · ' + name)
+  toast('Audio unavailable · ' + name)
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) checkpoint()
+})
+window.addEventListener('pagehide', checkpoint)
+window.addEventListener('online', retryOffline)
+window.addEventListener('resize', drawWaveform)
+document.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+    if ($('#login')) return
+    ev.preventDefault()
+    run(async () => {
+      if (page === 'search') {
+        const inp = $('#pageSearch')
+        if (inp) {
+          inp.focus()
+          inp.select()
+          return
+        }
+      }
+      await go('search')
+    })
+  }
+})
 installSession(audio, previous, () => advance(), pause)
+
+// --- Popover Context Menus ---
+function openModeModal(anchor) {
+  popover.open(
+    `<div class="ctx-label">Flow mode</div>` +
+      Object.entries(modes)
+        .map(
+          ([k, [name, desc, ic]]) =>
+            `<button class="ctx-item ${c.mode === k ? 'on' : ''}" data-act="mode" data-id="${k}">${icon(ic)}<span class="grow"><b>${e(name)}</b><small>${e(desc)}</small></span>${c.mode === k ? `<span class="ctx-end">${icon('check')}</span>` : ''}</button>`,
+        )
+        .join(''),
+    anchor,
+  )
+}
+
+function editSource(anchor) {
+  popover.open(
+    `<div class="ctx-label">Flow source</div>` +
+      Object.entries(sources)
+        .map(
+          ([k, v]) =>
+            `<button class="ctx-item ${k === c.source ? 'on' : ''}" data-act="setSource" data-id="${k}">${icon(sourceIcon(k))}<span class="grow">${e(v)}</span>${k === c.source ? `<span class="ctx-end">${icon('check')}</span>` : ''}</button>`,
+        )
+        .join(''),
+    anchor,
+  )
+}
+
+function openAddToMenu(trackId, anchor) {
+  popover.open(
+    `<div class="ctx-label">Add to playlist</div>` +
+      (state.lists.length
+        ? state.lists
+            .map(
+              (l) =>
+                `<button class="ctx-item" data-act="putIn" data-id="${l.id}:${e(trackId)}">${icon('list-music')}<span class="ellipsis grow">${e(l.name)}</span></button>`,
+            )
+            .join('')
+        : '<div class="ctx-label" style="text-transform:none;letter-spacing:0">No playlists yet</div>') +
+      `<div class="ctx-sep"></div><button class="ctx-item" data-act="newlist" data-id="${e(trackId)}">${icon('plus')}<span>New playlist</span></button>`,
+    anchor,
+  )
+}
+
+function menu(t, anchor) {
+  if (!t) return
+  const item = (act, ic, label = actions[act], cls = '') =>
+    `<button class="ctx-item ${cls}" data-act="${act}" data-id="${t.id}">${icon(ic)}<span>${e(label)}</span></button>`
+
+  const canRemoveFromList = page === 'playlist' && Boolean(pid)
+  popover.open(
+    `<div class="ctx-head">${coverEl(t)}<div class="grow"><b>${e(t.title)}</b><small>${e(t.artist)}</small></div>${availIcon(t, false)}</div>
+    ${t.playable ? item('pick', 'play', 'Play') + item('enqueue', 'list-end', 'Add to queue') : item('prepare', 'download', 'Download track') + item('attach', 'upload', 'Attach audio file')}
+    ${!t.playable ? item('sourceOne', 'search', 'Find audio automatically') + item('sourceSearch', 'music-2', 'Choose version') : ''}
+    <div class="ctx-sep"></div>
+    ${item('addTo', 'list-plus', 'Add to playlist')}
+    ${canRemoveFromList ? item('removeFrom', 'list-minus', 'Remove from playlist') : ''}
+    ${item('fromtrack', 'radio', 'Flow from track')}
+    <button class="ctx-item" data-act="fromartist" data-id="${e(t.artist)}">${icon('mic')}<span>Flow by artist</span></button>
+    ${item('why', 'info', 'Why this track?')}
+    ${item('similar', 'compass', 'Find similar · ListenBrainz')}
+    ${state.permissions.youtube && t.meta?.youtube ? item('video', 'play', 'Watch on YouTube') : ''}
+    <div class="ctx-sep"></div>
+    ${item(t.liked ? 'unlike' : 'like', 'heart')}
+    ${item(t.disliked ? 'restore' : 'dislike', 'heart-off')}
+    ${item('more', 'plus')}
+    ${item('less', 'minus')}
+    ${item('later', 'moon')}
+    ${item('known', 'check')}
+    ${item(t.reported ? 'unreport' : 'report', 'bot')}
+    <div class="ctx-sep"></div>
+    ${item('rules', 'shield', 'Artist rule')}
+    ${item('edit', 'pencil', 'Edit attributes')}`,
+    anchor,
+  )
+}
+
+async function setSource(src, seed = '') {
+  if (src === 'list' && !seed) {
+    modal(
+      'Choose playlist',
+      `<div class="choice-list">
+        <button class="choice ${c.source === 'liked' ? 'on' : ''}" data-act="setSource" data-id="liked"><span class="choice-left">${icon('heart')}<span>Favorites</span></span><span class="mono muted">${state.stats.likes}</span></button>
+        ${state.lists.map((l) => `<button class="choice ${c.source === 'list' && c.seed == l.id ? 'on' : ''}" data-act="fromlist" data-id="${l.id}"><span class="choice-left">${icon('list-music')}<span>${e(l.name)}</span></span><span class="mono muted">${l.n}</span></button>`).join('')}
+      </div>` + (state.lists.length ? '' : btn('newlist', 'plus', 'Create playlist', 'btn')),
+    )
+    return
+  }
+  if (['artist', 'track'].includes(src) && !seed) {
+    modal('Choose seed', '<input id="choose" type="search" placeholder="Track or artist"><div class="choice-list" id="choices"></div>')
+    async function search() {
+      const { rows: r } = await api('tracks?q=' + encodeURIComponent($('#choose').value))
+      remember(r)
+      if (!$('#choices')) return
+      $('#choices').innerHTML = r.length
+        ? (src === 'track'
+            ? r.map((t) => `<button class="choice" data-act="fromtrack" data-id="${t.id}"><span class="choice-left">${icon('music-2')}<span>${e(titleOf(t))}</span></span></button>`)
+            : [...new Set(r.map((t) => t.artist))].map((a) => `<button class="choice" data-act="fromartist" data-id="${e(a)}"><span class="choice-left">${icon('mic')}<span>${e(a)}</span></span></button>`)
+          ).join('')
+        : btn('import', 'plus', 'Add music', 'btn')
+    }
+    $('#choose').oninput = () => {
+      clearTimeout(saveDelay)
+      saveDelay = setTimeout(() => run(search), 200)
+    }
+    await search()
+    return
+  }
+  c.source = src
+  c.seed = String(seed)
+  await save()
+  if (waveMode) await refill(true)
+  sheet.close()
+  await go(page === 'flow' ? 'flow' : 'listen')
+}
+
+async function save() {
+  state = await api('settings', { cfg: c })
+  c = state.cfg
+}
+
+function importDialog(t) {
+  modal(
+    t ? 'Attach audio' : 'Add music',
+    `<div class="stack"><h3>${t ? e(titleOf(t)) : 'Audio files'}</h3><p>MP3, FLAC, M4A, WAV, OGG, Opus · up to 150 MB per file.</p>
+    <input id="files" type="file" accept="audio/*,.flac,.opus,.m4a" ${t ? '' : 'multiple'}>
+    <div>${btn('upload', 'upload', 'Upload', 'primary', t?.id || '')}</div><progress id="uploadBar" hidden></progress></div>
+    ${
+      t
+        ? ''
+        : `<details ${state.stats.total ? '' : 'open'}><summary>Track list</summary><div class="stack">
+      <p>TXT, CSV, JSON, M3U with EXTINF. ${state.permissions.automatic ? 'Auto-search is on.' : 'Auto-search is off.'}</p>
+      <input type="file" id="textfile" accept=".txt,.csv,.json,.m3u,.m3u8">
+      <textarea id="titles" placeholder="Bonobo — Kerala"></textarea>
+      <input id="plname" placeholder="Playlist name (optional)">
+      <div>${btn('text', 'list-plus', 'Import', 'btn')}</div></div></details>
+      <details><summary>Features file (JSONL)</summary><div class="stack">
+      <input type="file" id="features" accept=".jsonl">
+      <div>${btn('features', 'upload', 'Import features', 'btn')}</div></div></details>
+      <div class="wrap">${btn('demo', 'sparkles', 'Muse sample', 'btn')}${state.cloud ? btn('scan', 'cloud', 'Scan folder', 'btn') : ''}${btn('sourceSearch', 'search', 'Search by title', 'btn')}${btn('external', 'globe', 'External sources', 'btn')}</div>`
+    }`,
+  )
+  if (!t && $('#textfile')) {
+    $('#textfile').onchange = async (evt) => {
+      const f = evt.target.files[0]
+      if (f) {
+        $('#titles').value = await f.text()
+        $('#plname').value = f.name.replace(/\.[^.]+$/, '')
+      }
+    }
+  }
+}
+
+async function external() {
+  const seeds = state.permissions.listenbrainz ? (await api('seeds', { cfg: c })).seeds : []
+  modal(
+    'External sources',
+    `<h3>ListenBrainz</h3><p>Find similar recordings based on selected tracks.</p>
+    ${seeds.length ? seeds.map((s) => `<label class="flex"><input type="checkbox" name="discover" value="${s.id}" checked><span class="ellipsis">${e(titleOf(s))}</span></label>`).join('') + '<div>' + btn('batch', 'compass', 'Find similar', 'primary') + '</div><p id="batchProgress"></p>' : btn('go', 'library', 'Open Library', 'btn', 'library')}
+    <h3>Jamendo</h3><p>Streams from independent artists. ${state.jamendo ? '' : 'Requires JAMENDO_CLIENT_ID.'}</p>
+    ${state.jamendo && state.permissions.jamendo ? '<input id="jam" placeholder="e.g., synth rock"><div>' + btn('jam', 'search', 'Search & add', 'btn') + '</div>' : ''}
+    <div>${btn('go', 'settings', 'Source permissions', 'btn ghost', 'settings')}</div>`,
+  )
+}
+
+function rangeRow(k, isModel = false) {
+  const val = isModel ? (draft.auto ? state.learned : draft.weights)[k] : draft[k]
+  const optional = ['popularity', 'energy', 'valence'].includes(k)
+  return `<label class="field"><div class="spread"><span>${isModel ? models[k] : scales[k]}</span><div class="flex">
+    ${optional ? `<button type="button" class="btn ghost" data-act="autoValue" data-id="${k}">Auto</button>` : ''}
+    <b class="mono hot" id="v-${k}">${val === null ? '—' : Number(val).toFixed(2)}</b></div></div>
+    <input type="range" min="0" max="1" step="0.01" data-key="${k}" value="${val ?? 0.5}"></label>`
+}
+
+function tune() {
+  const presetNames = Object.keys(state.presets)
+  const numRow = (k, label) =>
+    `<label class="flat-row"><span>${label}</span><input type="number" min="0" max="9999" step="1" data-key="${k}" value="${draft[k]}"></label>`
+  const txtRow = (k, label) =>
+    `<label class="field">${label}<input data-key="${k}" value="${e(draft[k])}" placeholder="Comma-separated"></label>`
+
+  modal(
+    'Flow settings',
+    `<div class="spread"><b>${modes[draft.mode][0]}</b><button class="btn ghost" data-act="reset">Reset</button></div>
+    ${presetNames.length ? '<div class="wrap">' + presetNames.map((p) => btn('preset', 'bookmark', e(p), 'btn', p)).join('') + '</div>' : ''}
+    ${['novelty', 'similarity', 'explore', 'recent'].map((k) => rangeRow(k)).join('')}
+    ${numRow('spacing', 'Artist spacing (tracks)')}
+    <details><summary>Sound & mood</summary><div class="stack">${rangeRow('energy')}${rangeRow('valence')}${rangeRow('popularity')}${toggle('strict', 'Known values only')}<label class="field">Vocals<select data-key="vocals">${VOCAL_OPTIONS.map(([val, label]) => `<option value="${val}" ${draft.vocals === val ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></details>
+    <details><summary>Years, genres & languages</summary><div class="stack">${numRow('start', 'Year from')}${numRow('end', 'Year to')}${txtRow('genres', 'Genres')}${txtRow('noGenres', 'Exclude genres')}${txtRow('languages', 'Languages')}${txtRow('noLanguages', 'Exclude languages')}</div></details>
+    <details><summary>Familiarity & repeats</summary><div class="stack">${rangeRow('familiar')}${toggle('knownLists', 'Treat playlists as familiar')}${toggle('dedup', 'Group duplicates & remasters')}${toggle('splitVersions', 'Separate remixes & versions')}${numRow('cooldown', 'Skip cooldown (days)')}${numRow('forgotten', 'Forgotten after (days)')}</div></details>
+    <details><summary>AI filter</summary><div class="stack">${rangeRow('ai')}<p>Hide tracks scoring at or above this threshold.</p></div></details>
+    <details><summary>Models & learning</summary><div class="stack">${toggle('auto', 'Automatic weights')}${toggle('feedback', 'Learn from feedback')}${Object.keys(models).map((k) => rangeRow(k, true)).join('')}</div></details>
+    <details><summary>Feedback strength</summary><div class="stack">${['likeBoost', 'skipPenalty', 'dislikePenalty', 'repeatBoost', 'sessionBoost'].map((k) => rangeRow(k)).join('')}</div></details>
+    <details><summary>Presets</summary><div class="stack"><input id="presetName" placeholder="Preset name"><div>${btn('savePreset', 'bookmark', 'Save preset', 'btn')}</div>${presetNames.map((k) => `<div class="flat-row"><span>${e(k)}</span>${ib('dropPreset', 'trash-2', 'Delete', k)}</div>`).join('')}</div></details>`,
+    `<button class="btn ghost" data-act="close">Cancel</button><button class="primary" data-act="apply">Apply</button>`,
+  )
+
+  $$('dialog [data-key]').forEach((x) => {
+    x.oninput = () => {
+      const k = x.dataset.key
+      const v = x.type === 'checkbox' ? x.checked : ['range', 'number'].includes(x.type) ? Number(x.value) : x.value
+      if (k in models) {
+        if (draft.auto) draft.weights = { ...state.learned }
+        draft.weights[k] = v
+        draft.auto = false
+        $('[data-key=auto]').checked = false
+      } else if (k === 'auto') {
+        draft.auto = v
+        const active = v ? state.learned : draft.weights
+        for (const key of Object.keys(models)) {
+          sheet.querySelector('[data-key="' + key + '"]').value = active[key]
+          $('#v-' + key).textContent = active[key].toFixed(2)
+        }
+      } else draft[k] = v
+      if (x.type === 'range') $('#v-' + k).textContent = v.toFixed(2)
+    }
+  })
+}
+
+function why(t) {
+  const w = t.why
+  modal(
+    'Why this track?',
+    `<h3>${e(titleOf(t))}</h3>${
+      w
+        ? `<p>${w.fresh ? 'Unfamiliar' : 'Familiar'} · score <b class="mono">${w.score.toFixed(3)}</b> (before exploration: ${w.affinity.toFixed(3)}).</p>
+           <div class="flat-list">${Object.entries(w.features).map(([k, v]) => `<div class="flat-row"><span>${models[k]}</span><b class="mono">${v.toFixed(2)} × ${w.weights[k].toFixed(2)}</b></div>`).join('') || '<p>Cold start.</p>'}</div>`
+        : '<p>Selected manually.</p>'
+    }<p>Origin · ${e(t.origin)}<br>AI score · ${t.reported ? '1.00 (your flag)' : t.meta?.ai != null ? t.meta.ai : 'not rated'}</p>`,
+  )
+}
+
+function edit(t) {
+  const fields = {
+    genre: 'Genre',
+    language: 'Language',
+    year: 'Year',
+    energy: 'Energy',
+    valence: 'Mood',
+    popularity: 'Popularity',
+    ai: 'AI suspicion',
+    aiReason: 'Reason',
+    youtube: 'YouTube ID',
+  }
+  modal(
+    'Track attributes',
+    `<p>${e(titleOf(t))}</p><form id="attrs" class="stack">
+    ${Object.entries(fields).map(([k, v]) => `<label class="field">${v}<input name="${k}" ${['energy', 'valence', 'ai', 'popularity'].includes(k) ? 'type="number" min="0" max="1" step="0.01"' : ''} value="${e(t.meta?.[k])}"></label>`).join('')}
+    <label class="field">Vocals<select name="vocals">${VOCAL_OPTIONS.map(([val, label]) => `<option value="${val}" ${t.meta?.vocals === val ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <button class="primary">Save</button></form>`,
+  )
+  $('#attrs').onsubmit = (evt) => {
+    evt.preventDefault()
+    run(async () => {
+      const u = await api('attributes', { id: t.id, meta: Object.fromEntries(new FormData(evt.target)) })
+      update(u)
+      sheet.close()
+      toast('Attributes updated')
+    })
+  }
+}
+
+async function added(n) {
+  sheet.close()
+  await refresh()
+  libTab = 'tracks'
+  kind = ''
+  pid = ''
+  query = ''
+  await go('library')
+  toast(`Processed ${plural(n, 'track')}`)
+}
+
+async function upload(id) {
+  const files = [...$('#files').files]
+  const bar = $('#uploadBar')
+  if (!files.length) return toast('Select an audio file')
+  bar.hidden = false
+  bar.max = files.length
+  bar.value = 0
+  let failed = 0
+  let reason = ''
+  for (const f of files) {
+    const data = new FormData()
+    data.append('file', f)
+    if (id) data.append('id', id)
+    try {
+      const t = await api('upload', data)
+      remember([t])
+    } catch (err) {
+      failed++
+      reason = err.message
+    }
+    bar.value++
+  }
+  await added(files.length - failed)
+  if (failed) toast(`Failed to upload: ${failed}. ${reason}`)
+}
+
 async function react(t, act) {
   const skip = ['less', 'later', 'dislike', 'report'].includes(act)
   if (['like', 'more', 'less', 'later', 'dislike'].includes(act)) {
@@ -1041,180 +2210,291 @@ async function react(t, act) {
   if (waveMode) await refill()
   if (skip && t.id === current?.id) advance(false)
   toast(actions[act])
-  showQueue()
+  if (page === 'listen') renderListen()
 }
-async function doAction(a, id) {
+
+async function refresh() {
+  state = await api('state')
+  if (state.pending) sourceTools.watch()
+  renderSidebar()
+}
+
+async function start() {
+  await refresh()
+  c = state.cfg
+  if (c.source === 'track') {
+    const t = await api('track/' + Number(c.seed)).catch(() => null)
+    if (t) remember([t])
+  }
+  if (state.resume) {
+    const saved = await api('resume')
+    if (saved.rows.length) {
+      remember(saved.rows)
+      queue = saved.rows
+      waveMode = saved.wave
+      playContext = { type: 'flow', name: modes[c.mode][0], id: null }
+      play(queue.shift(), true, saved.position, saved.ranges)
+    }
+  }
+  await go('listen')
+}
+
+async function playOnlineHit(idx) {
+  const song = onlineRows[idx]
+  if (!song) return
+  const myGen = ++playGen
+  toast('Starting stream…')
+  try {
+    const res = await api('sources/play', { token: song.token })
+    if (myGen !== playGen) return
+    if (res.track) {
+      remember([res.track])
+      song.inLibrary = res.track.id
+      const addBtn = $(`[data-act="addOnline"][data-id="${idx}"]`)
+      if (addBtn) {
+        addBtn.disabled = true
+        addBtn.textContent = 'Saved'
+      }
+    }
+    if (res.streaming) pollStreamingTrack(res.id)
+    if (!res.ready && !res.track?.playable) {
+      toast('Stream unavailable')
+      return
+    }
+    stopWave()
+    playContext = { type: 'search', name: 'Online search', id: null }
+    const trackObj = res.track || lookup.get(res.id)
+    if (current && current.id !== trackObj.id) past.push(current)
+    current = trackObj
+    finished = false
+    playLogged = false
+    seekCount = 0
+    trackTimer = 0
+    restoredRanges = []
+    startAudio(trackObj, null, myGen)
+    renderMiniPlayer()
+  } catch (err) {
+    if (myGen === playGen) toast(err.message)
+  }
+}
+
+async function addOnlineHit(idx, button) {
+  const song = onlineRows[idx]
+  if (!song || song.inLibrary) return
+  button.disabled = true
+  try {
+    const { id, queued } = await api('sources/add', { token: song.token })
+    song.inLibrary = id
+    button.textContent = queued ? 'Queued' : 'Saved'
+    sourceTools.watch()
+  } catch (err) {
+    button.disabled = false
+    toast(err.message)
+  }
+}
+
+function currentDetailPlayContext() {
+  if (page === 'album' && activeAlbum) return { type: 'album', name: activeAlbum.name, id: activeAlbum.name }
+  if (page === 'artist' && activeArtist) return { type: 'artist', name: activeArtist.name, id: activeArtist.name }
+  if (page === 'playlist') {
+    return { type: 'playlist', name: state.lists.find((l) => l.id == pid)?.name || 'Playlist', id: pid }
+  }
+  if (page === 'search') return { type: 'search', name: 'Search', id: null }
+  return { type: 'library', name: 'Library', id: null }
+}
+
+async function doAction(a, id, anchorEl = null) {
   const t = current?.id === +id ? current : lookup.get(+id)
   if (Object.hasOwn(actions, a)) {
-    if (!sheet.querySelector('#nowPlaying')) sheet.close()
+    popover.close()
+    sheet.close()
     return react(t, a)
   }
   switch (a) {
     case 'close':
+      popover.close()
       return sheet.close()
     case 'go':
       if (id === 'library') {
-        kind = ''
+        libTab = 'playlists'
+        libLikedOnly = true
+        kind = 'liked'
         pid = ''
         query = ''
       }
       await refresh()
       return go(id)
-    case 'search':
-      pid = ''
-      kind = ''
-      await go('library')
-      return $('#query').focus()
+    case 'libTab':
+      libTab = id
+      return renderLibrary()
+    case 'toggleLikedOnly':
+      libLikedOnly = !libLikedOnly
+      return renderLibrary()
+    case 'sidePlTab':
+      sidePlTab = id
+      return renderSidebar()
     case 'likes':
+      libTab = 'tracks'
       kind = 'liked'
       pid = ''
       query = ''
       return go('library')
     case 'filter':
-      kind = id
-      pid = ''
-      return go('library')
+      kind = kind === id && id !== '' ? '' : id
+      return renderLibrary()
     case 'list':
       pid = id
-      kind = ''
-      query = ''
-      return go('library')
-    case 'nextPage':
-      window.scrollTo(0, 0)
-      return load(offset + 50)
-    case 'prevPage':
-      window.scrollTo(0, 0)
-      return load(offset - 50)
+      activeAlbum = null
+      activeArtist = null
+      recentLists = [Number(id), ...recentLists.filter((x) => x !== Number(id))].slice(0, 10)
+      saveLS('f_recent_lists', recentLists)
+      recentListTimes[id] = Math.floor(Date.now() / 1000)
+      saveLS('f_recent_list_times', recentListTimes)
+      return go('playlist')
+    case 'openAlbum': {
+      const alb = albumCards[Number(id)]
+      if (!alb) return
+      activeAlbum = alb
+      activeArtist = null
+      pid = ''
+      return go('album')
+    }
+    case 'openArtist': {
+      const art = artistCards[Number(id)]
+      if (!art) return
+      activeArtist = art
+      activeAlbum = null
+      pid = ''
+      return go('artist')
+    }
+    case 'togglePin': {
+      const numId = Number(id)
+      if (pinnedLists.has(numId)) pinnedLists.delete(numId)
+      else pinnedLists.add(numId)
+      saveLS('f_pinned_lists', [...pinnedLists])
+      renderSidebar()
+      return renderPlaylistPage()
+    }
+    case 'playCollection': {
+      const first = entries.find((x) => x.playable || state.canDownload)
+      if (!first) return toast('No playable tracks')
+      stopWave()
+      past = []
+      queue = entries.filter((x) => x.id !== first.id && (x.playable || state.canDownload))
+      playContext = currentDetailPlayContext()
+      play(first, true)
+      return
+    }
     case 'newlist':
-      return modal(
-        'Новый плейлист',
-        '<input id="newName" placeholder="Название">' + btn('makeList', 'plus', 'Создать', 'primary', id),
-      )
+      popover.close()
+      return modal('New playlist', '<input id="newName" placeholder="Playlist name">' + btn('makeList', 'plus', 'Create', 'primary', id))
     case 'makeList': {
       const r = await api('list', { name: $('#newName').value, id: +id })
       await refresh()
       return doAction('list', String(r.pid))
     }
     case 'deleteList':
-      if (!confirm('Удалить плейлист? Треки останутся в коллекции.')) return
+      if (!confirm('Delete this playlist? Tracks will stay in your library.')) return
       await api('list', { pid: +id, delete: true })
-      if (c.source === 'list' && c.seed === id) {
-        c.source = 'all'
-        c.seed = ''
-        await save()
-      }
+      pinnedLists.delete(+id)
+      saveLS('f_pinned_lists', [...pinnedLists])
       return doAction('go', 'library')
     case 'addTo':
-      return modal(
-        'Добавить в плейлист',
-        state.lists.map((l) => btn('putIn', 'list-music', e(l.name), '', l.id + ':' + id)).join('') +
-          btn('newlist', 'plus', 'Новый плейлист', 'tinted', id),
-      )
+      return openAddToMenu(id, anchorEl)
     case 'putIn': {
       const [l, i] = id.split(':')
       await api('list', { pid: +l, id: +i })
+      popover.close()
       sheet.close()
       await refresh()
-      return toast('Трек в плейлисте')
+      return toast('Added to playlist')
     }
     case 'removeFrom':
       await api('list', { pid: +pid, id: +id, remove: true })
+      popover.close()
       sheet.close()
       await refresh()
-      return go('library')
-    case 'import':
-      return importDialog()
-    case 'upload':
-      return upload(id)
-    case 'features': {
-      const file = $('#features').files[0]
-      if (!file) return toast('Выбери JSONL')
-      const form = new FormData()
-      form.append('file', file)
-      return added((await api('features', form)).count)
+      return renderPlaylistPage()
+    case 'prepare':
+      popover.close()
+      return prepareTrack(t, false)
+    case 'pickPast': {
+      const idx = Number(id)
+      const target = past[idx]
+      if (!target) return
+      const after = past.slice(idx + 1)
+      past = past.slice(0, idx)
+      if (current) queue.unshift(...after, current)
+      return play(target, true)
     }
-    case 'text':
-      return added((await api('import', { text: $('#titles').value, name: $('#plname').value })).count)
-    case 'scan':
-      return added((await api('scan', {})).count)
-    case 'demo': {
-      const r = await api('import', { demo: true })
-      await refresh()
-      const s = await api('track/' + r.seed)
-      remember([s])
-      c = { ...c, source: 'track', seed: String(s.id) }
-      await save()
+    case 'pick': {
+      if (!t) return
+      if (!t.playable && !state.canDownload && t.meta?.youtube && state.permissions.youtube) return doAction('video', id)
+      if (!t.playable && !state.canDownload) return menu(t, anchorEl)
+      popover.close()
       sheet.close()
-      await recommend()
-      return toast('Пример ListenBrainz · без аудио')
-    }
-    case 'external':
-      return external()
-    case 'jam':
-      return added((await api('discover', { provider: 'jamendo', query: $('#jam').value })).count)
-    case 'batch': {
-      const list = $$('input[name=discover]:checked').map((x) => Number(x.value)),
-        el = $('#batchProgress')
-      if (!list.length) return toast('Выбери трек')
-      let n = 0,
-        errors = 0
-      for (const [i, seed] of list.entries()) {
-        if (!sheet.open || !el.isConnected) return
-        el.textContent = 'Ищу похожие · ' + (i + 1) + ' из ' + list.length
-        try {
-          n += (await api('discover', { provider: 'listenbrainz', id: seed })).count
-        } catch {
-          errors++
-        }
+      if (current?.id === t.id) return pause()
+      if (page === 'listen' && queue.some((x) => x.id === t.id)) {
+        queue = queue.filter((x) => x.id !== t.id)
+      } else {
+        stopWave()
+        const srcList = page === 'search' ? searchRows : entries
+        queue = srcList.filter((x) => (x.playable || state.canDownload) && x.id !== t.id)
+        playContext = currentDetailPlayContext()
       }
-      if (!sheet.open || !el.isConnected) return
-      if (!n) return toast(errors ? 'Источник не ответил' : 'Не нашлось точных совпадений')
-      await refresh()
-      sheet.close()
-      await recommend()
-      return toast('Найдено связей · ' + n + (errors ? ' · Ошибок ' + errors : ''))
+      return play(t)
     }
-    case 'similar': {
-      if (!state.permissions.listenbrainz) return external()
-      const r = await api('discover', { provider: 'listenbrainz', id: +id })
-      if (!r.count) return toast('У ListenBrainz нет совпадений')
-      await refresh()
-      c.source = 'track'
-      c.seed = id
+    case 'playOnline':
+      return playOnlineHit(Number(id))
+    case 'addOnline':
+      return addOnlineHit(Number(id), anchorEl)
+    case 'enqueue':
+      queue.push({ ...t, queuedByUser: true })
+      popover.close()
+      sheet.close()
+      if (page === 'listen') renderListen()
+      return toast('Added to queue')
+    case 'scrollCurrent': {
+      const el = $('[data-current="true"]')
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    case 'clear':
+      queue = []
+      stopWave()
+      return renderListen()
+    case 'pause':
+      return pause()
+    case 'prev':
+      return previous()
+    case 'next':
+      return advance()
+    case 'launch':
+      return launch()
+    case 'modeModal':
+      return openModeModal(anchorEl)
+    case 'mode':
+      popover.close()
+      Object.assign(c, state.modes[id], { mode: id })
       await save()
       sheet.close()
-      return recommend()
-    }
-    case 'video':
-      audio.pause()
-      return modal(
-        t.title,
-        `<iframe style="width:100%;aspect-ratio:16/9;border:0" src="https://www.youtube-nocookie.com/embed/${e(t.meta.youtube)}" title="YouTube" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe><p>Внешний плеер работает отдельно от фоновой очереди.</p>`,
-      )
-    case 'menu':
-      return menu(t)
-    case 'why':
-      return why(t)
-    case 'edit':
-      return edit(t)
-    case 'attach':
-      return importDialog(t)
+      if (waveMode) {
+        playContext = { type: 'flow', name: modes[c.mode][0], id: null }
+        await refill(true)
+      }
+      return page === 'flow' ? renderFlowPage() : renderListen()
     case 'source':
-      return editSource()
+      return editSource(anchorEl)
     case 'setSource':
+      popover.close()
       return setSource(id)
     case 'fromartist':
     case 'fromtrack':
     case 'fromlist':
+      popover.close()
       return setSource(a.slice(4), id)
-    case 'mode':
-      Object.assign(c, state.modes[id], { mode: id })
-      await save()
-      if (waveMode) await refill(true)
-      home()
-      findings = []
-      return
     case 'tune':
+      popover.close()
       draft = structuredClone(c)
       return tune()
     case 'reset':
@@ -1234,75 +2514,167 @@ async function doAction(a, id) {
     case 'savePreset': {
       const preset = $('#presetName').value
       state = await api('settings', { cfg: draft, preset })
-      toast('Пресет сохранён')
+      toast('Preset saved')
       break
     }
     case 'apply':
       state = await api('settings', { cfg: draft })
       break
-    case 'launch':
-      return launch()
-    case 'recommend':
-      return recommend()
-    case 'pick':
-      if (!t.playable) return menu(t)
+    case 'import':
+      return importDialog()
+    case 'attach':
+      return importDialog(t)
+    case 'upload':
+      return upload(id)
+    case 'features': {
+      const file = $('#features').files[0]
+      if (!file) return toast('Select a JSONL file')
+      const form = new FormData()
+      form.append('file', file)
+      return added((await api('features', form)).count)
+    }
+    case 'text':
+      return added((await api('import', { text: $('#titles').value, name: $('#plname').value })).count)
+    case 'scan':
+      return added((await api('scan', {})).count)
+    case 'demo': {
+      const r = await api('import', { demo: true })
+      await refresh()
+      const s = await api('track/' + r.seed)
+      remember([s])
+      c = { ...c, source: 'track', seed: String(s.id) }
+      await save()
       sheet.close()
-      if (current?.id === t.id) return pause()
-      if (queue.some((x) => x.id === t.id)) {
-        queue = queue.filter((x) => x.id !== t.id)
-      } else {
-        stopWave()
-        queue = (page === 'library' ? entries : page === 'find' ? findings : []).filter(
-          (x) => x.playable && x.id !== t.id,
-        )
+      libTab = 'tracks'
+      kind = ''
+      await go('library')
+      return toast('ListenBrainz sample added')
+    }
+    case 'sourceSearch':
+      popover.close()
+      return sourceTools.search(t?.title || searchQuery || query)
+    case 'sourceOne':
+      popover.close()
+      return sourceTools.enqueue([t])
+    case 'sourceAll':
+      return sourceTools.enqueue()
+    case 'sourceBatch':
+      return sourceTools.enqueue(entries)
+    case 'sourceStatus':
+      return sourceTools.status()
+    case 'sourceCancel':
+      return sourceTools.cancel()
+    case 'sourceTrack': {
+      const row = await api('track/' + Number(id))
+      remember([row])
+      return menu(row, anchorEl)
+    }
+    case 'external':
+      return external()
+    case 'jam':
+      return added((await api('discover', { provider: 'jamendo', query: $('#jam').value })).count)
+    case 'batch': {
+      const list = $$('input[name=discover]:checked').map((x) => Number(x.value))
+      const el = $('#batchProgress')
+      if (!list.length) return toast('Select at least one track')
+      let n = 0
+      for (const [i, seed] of list.entries()) {
+        if (!sheet.open || !el.isConnected) return
+        el.textContent = `Finding similar · ${i + 1} of ${list.length}`
+        try {
+          n += (await api('discover', { provider: 'listenbrainz', id: seed })).count
+        } catch {
+          /* Skip failed seed and continue batch. */
+        }
       }
-      return play(t)
-    case 'enqueue':
-      queue.push({ ...t, queuedByUser: true })
+      await refresh()
       sheet.close()
-      showQueue()
-      return toast('Добавлено в очередь')
-    case 'expand':
-      return openPlayer()
-    case 'queue':
-      await go('home')
-      $('#next').scrollIntoView()
-      return
-    case 'pause':
-      return pause()
-    case 'prev':
-      return previous()
-    case 'next':
-      return advance()
-    case 'clear':
-      queue = []
-      stopWave()
-      showQueue()
-      return
-    case 'rules':
+      return toast('Found links · ' + n)
+    }
+    case 'similar': {
+      popover.close()
+      if (!state.permissions.listenbrainz) return external()
+      const r = await api('discover', { provider: 'listenbrainz', id: +id })
+      if (!r.count) return toast('No matches on ListenBrainz')
+      await refresh()
+      c.source = 'track'
+      c.seed = id
+      await save()
+      sheet.close()
+      return toast('Similar tracks found · ' + r.count)
+    }
+    case 'video':
+      popover.close()
+      audio.pause()
       return modal(
-        'Правило для артиста',
-        `<input id="name" placeholder="Имя исполнителя" value="${e(t?.artist)}">${btn('block', 'ban', 'Заблокировать', 'red')}${btn('allow', 'check', 'В белый список')}`,
+        t.title,
+        `<iframe style="width:100%;aspect-ratio:16/9;border:0" src="https://www.youtube-nocookie.com/embed/${e(t.meta.youtube)}" title="YouTube" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe><p>The embedded player runs separately from the queue.</p>`,
+      )
+    case 'menu':
+      return menu(t, anchorEl)
+    case 'why':
+      popover.close()
+      return why(t)
+    case 'edit':
+      popover.close()
+      return edit(t)
+    case 'searchTab':
+      searchTab = id
+      return renderSearch()
+    case 'clearSearch':
+      searchQuery = ''
+      return renderSearch()
+    case 'applySearch':
+      searchQuery = id
+      return renderSearch()
+    case 'delSearchHist':
+      searchHistory.splice(Number(id), 1)
+      saveLS('f_search_hist', searchHistory)
+      return loadSearchResults(false)
+    case 'clearSearchHist':
+      searchHistory = []
+      saveLS('f_search_hist', searchHistory)
+      return loadSearchResults(false)
+    case 'histFilter': {
+      historyFilter = id
+      const filterNames = { all: 'All', finish: 'Finished', like: 'Liked', skip: 'Skipped' }
+      const crumb = $('.crumb strong')
+      if (crumb) crumb.textContent = filterNames[id] || id
+      for (const el of $$('.filter-strip [data-act="histFilter"]')) {
+        el.classList.toggle('on', el.dataset.id === id)
+      }
+      return renderHistory(true)
+    }
+    case 'settingsTab':
+      settingsTab = id
+      if (id === 'analytics') analysisData = null
+      return renderSettings()
+    case 'rules':
+    case 'artistRule':
+      popover.close()
+      return modal(
+        'Artist rule',
+        `<input id="name" placeholder="Artist name" value="${e(a === 'artistRule' ? id : t?.artist)}"><div class="wrap">${btn('block', 'ban', 'Block', 'red')}${btn('allow', 'check', 'Allowlist', 'btn')}</div>`,
       )
     case 'unrule':
     case 'block':
     case 'allow': {
       const artist = a === 'unrule' ? id : $('#name').value.trim()
-      if (!artist) return toast('Введи имя')
+      if (!artist) return toast('Enter an artist name')
       state = await api('artist', { artist, rule: a })
       sheet.close()
       if (a === 'block') {
         const matches = (x) => x?.artist.toLowerCase() === artist.toLowerCase()
         queue = queue.filter((x) => !matches(x))
-        findings = findings.filter((x) => !matches(x))
         if (matches(current)) advance(false)
       }
       await go(page)
-      return toast('Правило обновлено')
+      return toast('Rule updated')
     }
     case 'rollback':
       state = await api('rollback', { id: +id })
-      return analytics()
+      analysisData = null
+      return renderSettings()
     case 'logout':
       await api('logout', {})
       location.reload()
@@ -1313,26 +2685,38 @@ async function doAction(a, id) {
   c = state.cfg
   sheet.close()
   if (waveMode) await refill(true)
-  if (page === 'find') await recommend()
-  else await go(page)
+  await go(page)
 }
+
 document.addEventListener('click', (ev) => {
+  if (ev.target === sheet && !$('#login')) {
+    sheet.close()
+    return
+  }
   const b = ev.target.closest('[data-act]')
   if (!b || b.disabled) return
   ev.preventDefault()
+  const insidePopover = Boolean(b.closest('#ctxMenu'))
+  const anchorEl = insidePopover ? popover.anchor() : b
+  if (!insidePopover && popover.isOpen() && popover.anchor() === b) {
+    popover.close()
+    return
+  }
   run(async () => {
     b.disabled = true
     try {
-      await doAction(b.dataset.act, b.dataset.id)
+      await doAction(b.dataset.act, b.dataset.id, anchorEl)
     } finally {
-      b.disabled = false
+      if (b.isConnected) b.disabled = false
     }
   })
 })
+
 sheet.addEventListener('close', () => {
   if (!sheet.open) sheet.querySelector('iframe')?.remove()
 })
 sheet.addEventListener('cancel', (ev) => {
   if ($('#login')) ev.preventDefault()
 })
+
 run(start)

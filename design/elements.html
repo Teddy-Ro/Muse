@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>F · Элементы</title>
+<style>
+@font-face { font-family: Manrope; src: url(../static/manrope-latin-wght-normal.woff2); font-weight: 200 800; }
+@font-face { font-family: Manrope; src: url(../static/manrope-cyrillic-wght-normal.woff2); font-weight: 200 800; unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+
+:root {
+  --bg: #0b0b0a;
+  --raise: #121211;
+  --ink: #ecebe6;
+  --ink-2: rgba(236, 235, 230, 0.62);
+  --ink-3: rgba(236, 235, 230, 0.36);
+  --ink-4: rgba(236, 235, 230, 0.16);
+  --hair: rgba(236, 235, 230, 0.09);
+  --hair-2: rgba(236, 235, 230, 0.17);
+  --amber: #ff884a;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 500 13.5px/1.45 Manrope, system-ui, sans-serif;
+  letter-spacing: -0.012em; -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+
+/* ---------- Board layout ---------- */
+.board { max-width: 1180px; margin: 0 auto; padding: 56px 40px 120px; }
+.board-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding-bottom: 28px; border-bottom: 1px solid var(--hair); }
+.board-head h1 { margin: 10px 0 0; font-size: 34px; font-weight: 550; letter-spacing: -0.045em; line-height: 1.05; }
+.board-head p { margin: 10px 0 0; color: var(--ink-2); max-width: 520px; }
+.label {
+  font: 500 10.5px/1 var(--mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-3);
+}
+.label.dot::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); margin-right: 8px; vertical-align: 1px; }
+
+section.block { display: grid; grid-template-columns: 200px 1fr; gap: 32px; padding: 40px 0; border-bottom: 1px solid var(--hair); }
+.block-meta h2 { margin: 12px 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -0.03em; }
+.block-meta p { margin: 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.5; }
+.variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--hair); border: 1px solid var(--hair); border-radius: 10px; overflow: hidden; }
+.variants.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.variants.one { grid-template-columns: 1fr; }
+.v { background: var(--bg); padding: 22px 22px 20px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.v-head { display: flex; justify-content: space-between; align-items: center; }
+.v-head b { font: 600 11px/1 var(--mono); color: var(--ink); letter-spacing: 0.06em; }
+.v-head span { font: 10.5px/1 var(--mono); color: var(--ink-3); letter-spacing: 0.04em; }
+.stage { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; min-height: 60px; justify-content: center; }
+.stage.row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.stage.full { align-items: stretch; }
+
+/* ================= 01 BUTTONS ================= */
+/* A — Text with arrow, underline on hover */
+.bA { display: inline-flex; align-items: center; gap: 6px; height: 28px; color: var(--ink); font-weight: 550; font-size: 13px; position: relative; }
+.bA::after { content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .22s; }
+.bA:hover::after { transform: scaleX(1); }
+.bA .arr { transition: transform .2s; }
+.bA:hover .arr { transform: translateX(3px); }
+.bA.quiet { color: var(--ink-2); }
+.bA.quiet:hover { color: var(--ink); }
+
+/* B — Hairline rectangle, mono caps */
+.bB { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border: 1px solid var(--hair-2); border-radius: 3px; font: 500 11px/1 var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink); transition: border-color .15s, background .15s; }
+.bB:hover { border-color: var(--ink-2); }
+.bB.ink { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.bB.ink:hover { background: #fff; }
+.bB .i { width: 13px; height: 13px; }
+
+/* C — Ink block (Simeon "Get Started") + plain */
+.bC { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 5px; font-size: 12.5px; font-weight: 600; transition: background .15s, color .15s; }
+.bC.ink { background: var(--ink); color: #0b0b0a; }
+.bC.ink:hover { background: #fff; }
+.bC.plain { color: var(--ink-2); padding: 0 8px; }
+.bC.plain:hover { color: var(--ink); background: rgba(255,255,255,.05); }
+.bC .k { font: 10.5px/1 var(--mono); color: rgba(11,11,10,.5); margin-left: 4px; }
+.bC.plain .k { color: var(--ink-3); }
+
+/* Icon buttons */
+.ib { width: 30px; height: 30px; display: inline-grid; place-items: center; color: var(--ink-2); border-radius: 50%; transition: color .15s, box-shadow .15s; }
+.ib:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair-2); }
+.ib.on { color: var(--amber); }
+.ib.on svg { fill: currentColor; }
+
+/* ================= 02 SWITCHERS ================= */
+/* A — Slash editorial */
+.sA { display: flex; align-items: baseline; gap: 10px; font-size: 20px; font-weight: 550; letter-spacing: -0.035em; flex-wrap: wrap; }
+.sA button { color: var(--ink-4); transition: color .15s; }
+.sA button:hover { color: var(--ink-2); }
+.sA button.on { color: var(--ink); }
+.sA i { font-style: normal; color: var(--ink-4); font-weight: 300; }
+
+/* B — Mono index tabs with sliding hairline */
+.sB { display: flex; gap: 22px; position: relative; border-bottom: 1px solid var(--hair); width: 100%; }
+.sB button { height: 34px; display: inline-flex; align-items: center; gap: 7px; color: var(--ink-3); font-size: 13px; }
+.sB button sup { font: 10px/1 var(--mono); color: var(--ink-4); }
+.sB button.on { color: var(--ink); }
+.sB button.on sup { color: var(--amber); }
+.sB .bar { position: absolute; bottom: -1px; height: 1px; background: var(--ink); transition: left .25s, width .25s; }
+
+/* C — Inset track (Polestar) */
+.sC { display: inline-flex; padding: 3px; gap: 2px; border-radius: 8px; background: #0f0f0e; box-shadow: inset 0 0 0 1px var(--hair); }
+.sC button { height: 26px; padding: 0 11px; border-radius: 5px; color: var(--ink-3); font-size: 12.5px; transition: color .15s, background .15s; }
+.sC button:hover { color: var(--ink-2); }
+.sC button.on { background: #1f1f1d; color: var(--ink); box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 1px 2px rgba(0,0,0,.4); }
+
+/* ================= 03 INPUTS ================= */
+/* A — Bottom hairline, label above */
+.iA { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.iA input { background: none; border: 0; border-bottom: 1px solid var(--hair-2); padding: 6px 0 8px; font-size: 15px; outline: none; transition: border-color .15s; }
+.iA input::placeholder { color: var(--ink-4); }
+.iA input:focus { border-color: var(--ink); }
+
+/* B — Prompt line */
+.iB { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 12px; background: #0f0f0e; box-shadow: inset 0 0 0 1px var(--hair); border-radius: 6px; transition: box-shadow .15s; }
+.iB:focus-within { box-shadow: inset 0 0 0 1px var(--hair-2); }
+.iB .p { font: 13px/1 var(--mono); color: var(--amber); }
+.iB input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font: 13px/1 var(--mono); }
+.iB input::placeholder { color: var(--ink-4); }
+.iB .n { font: 10.5px/1 var(--mono); color: var(--ink-3); }
+
+/* C — Huge editorial search */
+.iC { display: flex; align-items: center; gap: 14px; width: 100%; padding-bottom: 10px; border-bottom: 1px solid var(--hair); }
+.iC svg { width: 20px; height: 20px; color: var(--ink-3); }
+.iC input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 24px; font-weight: 500; letter-spacing: -0.04em; }
+.iC input::placeholder { color: var(--ink-4); }
+
+/* ================= 04 TOGGLES ================= */
+.tRow { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 11px 0; border-top: 1px solid var(--hair); }
+.tRow:first-child { border-top: 0; }
+.tRow small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 1px; }
+
+/* A — Hairline pill switch */
+.tA { width: 30px; height: 16px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--hair-2); position: relative; transition: background .2s, box-shadow .2s; flex: none; }
+.tA::after { content: ''; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); transition: transform .2s, background .2s; }
+.tA.on { background: var(--amber); box-shadow: none; }
+.tA.on::after { transform: translateX(14px); background: #0b0b0a; }
+
+/* B — Mono text state */
+.tB { font: 500 11px/1 var(--mono); letter-spacing: 0.08em; display: inline-flex; gap: 6px; }
+.tB span { color: var(--ink-4); transition: color .15s; }
+.tB.on span:first-child, .tB:not(.on) span:last-child { color: var(--ink); }
+.tB.on span:first-child { color: var(--amber); }
+
+/* C — Square check */
+.tC { width: 15px; height: 15px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hair-2); display: grid; place-items: center; transition: background .15s; flex: none; }
+.tC svg { width: 11px; height: 11px; stroke-width: 2.6; color: #0b0b0a; opacity: 0; }
+.tC.on { background: var(--ink); box-shadow: none; }
+.tC.on svg { opacity: 1; }
+
+/* ================= 05 SLIDERS ================= */
+.slHead { display: flex; justify-content: space-between; width: 100%; font-size: 12.5px; color: var(--ink-2); }
+.slHead b { font: 500 12px/1 var(--mono); color: var(--ink); }
+
+/* A — Ticks + cursor (как волна) */
+.slA { position: relative; width: 100%; height: 26px; cursor: pointer; }
+.slA .ticks { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; }
+.slA .ticks i { width: 1px; height: 8px; background: var(--ink-4); }
+.slA .ticks i:nth-child(5n+1) { height: 14px; background: var(--ink-3); }
+.slA .ticks i.lit { background: var(--ink); }
+.slA .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--amber); transform: translateX(-1px); }
+.slA .cur::before { content: ''; position: absolute; top: -3px; left: -2.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.slA input { position: absolute; inset: 0; opacity: 0; width: 100%; margin: 0; cursor: pointer; }
+
+/* B — LED cells */
+.slB { display: flex; gap: 3px; width: 100%; }
+.slB button { flex: 1; height: 18px; border-radius: 2px; background: rgba(255,255,255,.06); transition: background .12s; }
+.slB button.lit { background: var(--ink); }
+.slB button.lit.last { background: var(--amber); }
+
+/* C — Hairline rail */
+.slC { position: relative; width: 100%; height: 18px; }
+.slC .rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--hair-2); }
+.slC .fill { position: absolute; left: 0; top: 50%; height: 1px; background: var(--ink); }
+.slC .knob { position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%; background: var(--ink); transform: translate(-50%,-50%); box-shadow: 0 0 0 4px var(--bg); }
+.slC input { position: absolute; inset: 0; opacity: 0; width: 100%; margin: 0; cursor: pointer; }
+.slC .ends { display: flex; justify-content: space-between; font: 10px/1 var(--mono); color: var(--ink-4); margin-top: 8px; }
+
+/* ================= 06 TRACK ROW ================= */
+.tr { display: grid; grid-template-columns: 26px 40px 1fr auto auto; align-items: center; gap: 14px; padding: 9px 10px; border-top: 1px solid var(--hair); position: relative; }
+.tr:first-child { border-top: 0; }
+.tr .n { font: 11px/1 var(--mono); color: var(--ink-4); }
+.tr .cv { width: 40px; height: 40px; border-radius: 4px; background: url(covers.png) var(--cx) var(--cy) / 300% 300%; }
+.tr b { font-weight: 560; font-size: 13.5px; display: block; }
+.tr small { color: var(--ink-3); font-size: 12px; }
+.tr .d { font: 11.5px/1 var(--mono); color: var(--ink-3); }
+.tr .acts { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.tr:hover .acts { opacity: 1; }
+.tr:hover { background: rgba(255,255,255,.025); }
+.tr.past { opacity: .42; }
+.tr.now { background: linear-gradient(90deg, rgba(255,136,74,.07), transparent 70%); }
+.tr.now::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; background: var(--amber); }
+.tr.now .n { color: var(--amber); }
+.tr.now .acts { opacity: 1; }
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; margin-left: 8px; vertical-align: -1px; }
+.eq i { width: 2px; background: var(--amber); animation: eq 1s ease-in-out infinite; }
+.eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
+@keyframes eq { 0%,100% { height: 3px } 50% { height: 11px } }
+.tag { font: 500 10px/1 var(--mono); letter-spacing: .06em; color: var(--ink-3); padding: 3px 5px; box-shadow: inset 0 0 0 1px var(--hair-2); border-radius: 3px; margin-left: 8px; vertical-align: 1px; text-transform: uppercase; }
+.tag.amber { color: var(--amber); box-shadow: inset 0 0 0 1px rgba(255,136,74,.35); }
+
+/* ================= 07 SECTION HEADER ================= */
+.shA { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding-bottom: 12px; border-bottom: 1px solid var(--hair); }
+.shA h3 { margin: 0; font-size: 22px; font-weight: 550; letter-spacing: -0.04em; }
+.shB { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.shB h3 { margin: 0; font-size: 24px; font-weight: 550; letter-spacing: -0.045em; line-height: 1.1; }
+.shB p { margin: 0; color: var(--ink-2); font-size: 13px; max-width: 340px; }
+.shC { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; width: 100%; }
+.shC .ln { height: 1px; background: var(--hair); }
+
+/* ================= 08 STATS ================= */
+.stA { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; border-top: 1px solid var(--hair); }
+.stA div { padding: 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.stA div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.stA strong { font: 500 26px/1 var(--mono); letter-spacing: -0.04em; }
+.stA em { font-style: normal; font: 11px/1 var(--mono); color: #52c480; }
+
+.stB { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.stB .big { font-size: 44px; font-weight: 500; letter-spacing: -0.06em; line-height: 1; }
+.stB .big sub { font-size: 14px; letter-spacing: -0.01em; color: var(--ink-3); vertical-align: baseline; margin-left: 6px; }
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 42px; width: 100%; }
+.spark i { flex: 1; background: var(--ink-4); border-radius: 1px; }
+.spark i.hi { background: var(--ink); }
+.spark i.now { background: var(--amber); }
+
+.stC { width: 100%; display: flex; flex-direction: column; }
+.stC .r { display: grid; grid-template-columns: 110px 1fr 44px; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--hair); font-size: 12.5px; }
+.stC .r:first-child { border-top: 0; }
+.stC .m { height: 1px; background: var(--hair-2); position: relative; }
+.stC .m i { position: absolute; left: 0; top: -1px; height: 3px; background: var(--ink); }
+.stC .m i::after { content: ''; position: absolute; right: -1px; top: -3px; width: 1px; height: 9px; background: var(--amber); }
+.stC .r span:last-child { font: 11.5px/1 var(--mono); text-align: right; }
+
+/* ================= 09 MENU ================= */
+.menu { width: 100%; max-width: 260px; background: #141413; border-radius: 9px; box-shadow: 0 0 0 1px var(--hair-2), 0 20px 50px rgba(0,0,0,.6); padding: 5px; }
+.menu .grp + .grp { border-top: 1px solid var(--hair); margin-top: 5px; padding-top: 5px; }
+.menu button { width: 100%; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 9px; border-radius: 5px; font-size: 13px; color: var(--ink); text-align: left; }
+.menu button svg { color: var(--ink-3); width: 15px; height: 15px; }
+.menu button .k { margin-left: auto; font: 10.5px/1 var(--mono); color: var(--ink-4); }
+.menu button:hover { background: rgba(255,255,255,.06); }
+.menu button.danger { color: #e07a6c; }
+.menu button.danger svg { color: #e07a6c; }
+.menu .hd { padding: 8px 9px 6px; }
+
+/* ================= 10 MODAL + TOAST ================= */
+.modal { width: 100%; max-width: 420px; background: #121211; border-radius: 12px; box-shadow: 0 0 0 1px var(--hair-2), 0 30px 80px rgba(0,0,0,.7); overflow: hidden; }
+.modal .mh { padding: 18px 20px 14px; display: flex; justify-content: space-between; align-items: flex-start; }
+.modal .mh h4 { margin: 8px 0 0; font-size: 19px; font-weight: 550; letter-spacing: -0.035em; }
+.modal .mb { padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 14px; }
+.modal .mf { padding: 12px 20px; border-top: 1px solid var(--hair); display: flex; justify-content: space-between; align-items: center; }
+.modal .mf .hint { font: 10.5px/1 var(--mono); color: var(--ink-4); }
+
+.toast { display: inline-flex; align-items: center; gap: 12px; height: 36px; padding: 0 6px 0 14px; background: var(--ink); color: #0b0b0a; border-radius: 6px; font-size: 12.5px; font-weight: 600; }
+.toast .u { font: 600 10.5px/1 var(--mono); letter-spacing: .06em; padding: 0 10px; height: 26px; display: inline-grid; place-items: center; border-radius: 4px; text-transform: uppercase; }
+.toast .u:hover { background: rgba(0,0,0,.08); }
+.toastB { display: inline-flex; align-items: center; gap: 10px; font: 11.5px/1 var(--mono); color: var(--ink-2); padding: 10px 14px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hair-2); background: #121211; }
+.toastB::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
+
+/* ================= 11 STATUS ================= */
+.stat { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-2); }
+.stat::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+.stat.amber::before { background: var(--amber); box-shadow: 0 0 8px rgba(255,136,74,.6); }
+.stat.live::before { background: var(--amber); animation: pulse 1.6s infinite; }
+.stat.ok::before { background: #52c480; }
+@keyframes pulse { 50% { opacity: .3 } }
+.ring { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--ink-4); border-top-color: var(--amber); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg) } }
+.prog { display: flex; align-items: center; gap: 10px; width: 100%; font: 11px/1 var(--mono); color: var(--ink-3); }
+.prog .t { flex: 1; height: 1px; background: var(--hair-2); position: relative; overflow: hidden; }
+.prog .t i { position: absolute; left: 0; top: 0; bottom: 0; width: 62%; background: var(--amber); }
+
+/* ================= 12 EMPTY ================= */
+.empty { width: 100%; display: flex; flex-direction: column; gap: 14px; padding: 26px 0 6px; }
+.empty .glyph { font: 500 11px/1.7 var(--mono); color: var(--ink-4); letter-spacing: .1em; white-space: pre; }
+.empty h4 { margin: 0; font-size: 18px; font-weight: 550; letter-spacing: -0.035em; }
+.empty p { margin: 0; color: var(--ink-3); font-size: 13px; max-width: 300px; }
+
+@media (max-width: 980px) {
+  section.block { grid-template-columns: 1fr; gap: 18px; }
+  .variants, .variants.two { grid-template-columns: 1fr; }
+  .board { padding: 32px 18px 80px; }
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="board-head">
+    <div>
+      <span class="label dot">Flow · элементы интерфейса</span>
+      <h1>Ink &amp; Hairline</h1>
+      <p>Каждый элемент в 2–3 вариантах. Цвет только у состояния (янтарная точка, курсор, «сейчас»). Никаких заливок-плашек, пилюль и теней ради теней. Назови буквы, которые нравятся, — соберу из них все экраны.</p>
+    </div>
+    <span class="label">v.03 — 29.12</span>
+  </header>
+
+  <!-- 01 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">01</span><h2>Кнопки</h2><p>Основная, второстепенная и иконочные действия.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>текст + стрелка</span></div>
+        <div class="stage">
+          <button class="bA">Запустить Flow <svg class="i arr" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          <button class="bA quiet">Параметры</button>
+          <button class="bA quiet">Очистить очередь</button>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>hairline · mono caps</span></div>
+        <div class="stage">
+          <button class="bB ink">Подобрать</button>
+          <button class="bB"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Добавить</button>
+          <button class="bB">Найти аудио</button>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>ink-блок + plain</span></div>
+        <div class="stage">
+          <button class="bC ink">Применить</button>
+          <button class="bC plain">Отмена <span class="k">esc</span></button>
+          <div style="display:flex;gap:2px">
+            <button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg></button>
+            <button class="ib on"><svg class="i" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.6-3.7.6.6 0 0 0 .8 0A5.5 5.5 0 0 1 22 9.5c0 2.3-1.5 4-3 5.5l-5.5 5.3a2 2 0 0 1-3 0L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></button>
+            <button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">02</span><h2>Переключатели</h2><p>Режимы Flow, фильтры коллекции, вкладки.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>редакционный слэш</span></div>
+        <div class="stage"><div class="sA" data-group>
+          <button class="on">Flow</button><i>/</i><button>Открытия</button><i>/</i><button>Забытое</button><i>/</i><button>Эксперимент</button>
+        </div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>вкладки со счётчиком</span></div>
+        <div class="stage full"><div class="sB" data-group data-bar>
+          <button class="on">Все <sup>248</sup></button><button>С аудио <sup>211</sup></button><button>Любимое <sup>34</sup></button><button>Без аудио <sup>37</sup></button><span class="bar"></span>
+        </div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>утопленный трек</span></div>
+        <div class="stage"><div class="sC" data-group>
+          <button class="on">Flow</button><button>Открытия</button><button>Забытое</button><button>Эксп.</button>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">03</span><h2>Поля ввода</h2><p>Поиск, формы в модалках, фильтр коллекции.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>нижняя линия</span></div>
+        <div class="stage full"><label class="iA"><span class="label">Название плейлиста</span><input placeholder="После полуночи"></label></div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>командная строка</span></div>
+        <div class="stage full"><label class="iB"><span class="p">›</span><input placeholder="артист, трек, альбом"><span class="n">248</span></label></div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>крупный поиск</span></div>
+        <div class="stage full"><label class="iC"><svg class="i" viewBox="0 0 24 24"><path d="m21 21-4.3-4.3"/><circle cx="11" cy="11" r="8"/></svg><input placeholder="Что послушать"></label></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">04</span><h2>Тумблеры</h2><p>Разрешения источников, onDemand, настройки Flow.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>тонкий свитч</span></div>
+        <div class="stage full">
+          <div class="tRow"><div>Скачивать по требованию<small>POST /api/prepare при выборе</small></div><button class="tA on" data-toggle></button></div>
+          <div class="tRow"><div>YouTube Music<small>видео отдельно от очереди</small></div><button class="tA" data-toggle></button></div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>mono-состояние</span></div>
+        <div class="stage full">
+          <div class="tRow"><div>Скачивать по требованию<small>POST /api/prepare при выборе</small></div><button class="tB on" data-toggle><span>ВКЛ</span><span>ВЫКЛ</span></button></div>
+          <div class="tRow"><div>YouTube Music<small>видео отдельно от очереди</small></div><button class="tB" data-toggle><span>ВКЛ</span><span>ВЫКЛ</span></button></div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>квадратный чек</span></div>
+        <div class="stage full">
+          <div class="tRow"><div>Скачивать по требованию<small>POST /api/prepare при выборе</small></div><button class="tC on" data-toggle><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></button></div>
+          <div class="tRow"><div>YouTube Music<small>видео отдельно от очереди</small></div><button class="tC" data-toggle><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">05</span><h2>Ползунки</h2><p>Параметры Flow: новизна, похожесть, порог ИИ.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>шкала + курсор волны</span></div>
+        <div class="stage full">
+          <div class="slHead"><span>Незнакомая музыка</span><b data-out="a">0.42</b></div>
+          <div class="slA" data-sl="a"><div class="ticks"></div><div class="cur"></div><input type="range" min="0" max="100" value="42"></div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>LED-ячейки</span></div>
+        <div class="stage full">
+          <div class="slHead"><span>Похожесть звучания</span><b data-out="b">0.70</b></div>
+          <div class="slB" data-cells="b"></div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>волосяная линия</span></div>
+        <div class="stage full">
+          <div class="slHead"><span>Порог подозрения на ИИ</span><b data-out="c">0.70</b></div>
+          <div><div class="slC" data-sl="c"><div class="rail"></div><div class="fill"></div><div class="knob"></div><input type="range" min="0" max="100" value="70"></div><div class="slC ends" style="height:auto"><span>строже</span><span>мягче</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">06</span><h2>Строка трека</h2><p>Единая очередь: прошлые, текущий, следующие. Действия появляются по наведению.</p></div>
+    <div class="variants one">
+      <div class="v">
+        <div class="stage full" style="gap:0">
+          <div class="tr past"><span class="n">01</span><span class="cv" style="--cx:0%;--cy:100%"></span><div><b>Rosewood</b><small>Bonobo</small></div><span class="d">4:02</span><div class="acts"><button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div></div>
+          <div class="tr now"><span class="n">02</span><span class="cv" style="--cx:0%;--cy:0%"></span><div><b>Kerala<span class="eq"><i></i><i></i><i></i></span></b><small>Bonobo · Migration</small></div><span class="d">1:26 / 3:57</span><div class="acts"><button class="ib on"><svg class="i" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.6-3.7.6.6 0 0 0 .8 0A5.5 5.5 0 0 1 22 9.5c0 2.3-1.5 4-3 5.5l-5.5 5.3a2 2 0 0 1-3 0L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></button><button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div></div>
+          <div class="tr"><span class="n">03</span><span class="cv" style="--cx:0%;--cy:50%"></span><div><b>Open Eye Signal</b><small>Jon Hopkins</small></div><span class="d" style="display:inline-flex;align-items:center;gap:10px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" title="Не скачан"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35"/></svg>8:02</span><div class="acts"><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.6-3.7.6.6 0 0 0 .8 0A5.5 5.5 0 0 1 22 9.5c0 2.3-1.5 4-3 5.5l-5.5 5.3a2 2 0 0 1-3 0L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></button><button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div></div>
+          <div class="tr"><span class="n">04</span><span class="cv" style="--cx:50%;--cy:50%"></span><div><b>Looped</b><small>Kiasmos</small></div><span class="d" style="display:inline-flex;align-items:center;gap:10px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" title="Есть на сервере"><circle cx="8" cy="8" r="5.5" fill="currentColor"/></svg>6:00</span><div class="acts"><button class="ib"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">07</span><h2>Заголовки секций</h2><p>Верх страниц Находки / Коллекция / Аналитика.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>заголовок + действие</span></div>
+        <div class="stage full"><div class="shA"><h3>Коллекция</h3><button class="bA quiet">Добавить <svg class="i arr" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>eyebrow (Simeon)</span></div>
+        <div class="stage full"><div class="shB"><span class="label dot">Находки</span><h3>Подборка по&nbsp;твоему вкусу</h3><p>14 треков, 3 скачаются по требованию.</p></div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>линейка</span></div>
+        <div class="stage full"><div class="shC"><span class="label">Жанры · 7 дней</span><span class="ln"></span><span class="label">5</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">08</span><h2>Цифры и графики</h2><p>Аналитика без KPI-карточек.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>ряд показателей</span></div>
+        <div class="stage full"><div class="stA">
+          <div><span class="label">Дослушано</span><strong>18</strong><em>+6</em></div>
+          <div><span class="label">Лайки</span><strong>34</strong><em>+2</em></div>
+          <div><span class="label">Ошибка</span><strong>.142</strong><em style="color:#e07a6c">+.01</em></div>
+        </div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>крупная цифра + столбики</span></div>
+        <div class="stage full"><div class="stB">
+          <span class="label">Минут за неделю</span>
+          <div class="big">412<sub>мин</sub></div>
+          <div class="spark" data-spark></div>
+        </div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>веса сигналов</span></div>
+        <div class="stage full"><div class="stC">
+          <div class="r"><span>Личный вкус</span><div class="m"><i style="width:82%"></i></div><span>.36</span></div>
+          <div class="r"><span>Звучание</span><div class="m"><i style="width:64%"></i></div><span>.28</span></div>
+          <div class="r"><span>ListenBrainz</span><div class="m"><i style="width:37%"></i></div><span>.16</span></div>
+          <div class="r"><span>Сессия</span><div class="m"><i style="width:27%"></i></div><span>.12</span></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 09 / 10 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">09 — 10</span><h2>Меню и модалка</h2><p>Меню трека по «⋯» и диалог параметров.</p></div>
+    <div class="variants two">
+      <div class="v"><div class="v-head"><b>Меню</b><span>группы + подсказки</span></div>
+        <div class="stage">
+          <div class="menu">
+            <div class="hd"><span class="label">Kerala · Bonobo</span></div>
+            <div class="grp">
+              <button><svg class="i" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3-1.7l12 7a2 2 0 0 1 0 3.4l-12 7A2 2 0 0 1 5 19z"/></svg>Играть следующим<span class="k">N</span></button>
+              <button><svg class="i" viewBox="0 0 24 24"><path d="M16 5H3M11 12H3M16 19H3M18 9v6M21 12h-6"/></svg>В плейлист<span class="k">P</span></button>
+              <button><svg class="i" viewBox="0 0 24 24"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="2"/></svg>Flow по треку</button>
+            </div>
+            <div class="grp">
+              <button><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>Почему этот трек<span class="k">.91</span></button>
+              <button><svg class="i" viewBox="0 0 24 24"><path d="M21.2 6.8a1 1 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8l-1.3 4.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/></svg>Признаки</button>
+            </div>
+            <div class="grp">
+              <button class="danger"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M4.9 4.9 19.1 19.1"/></svg>Скрыть артиста</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>Модалка</b><span>eyebrow + ink-кнопка</span></div>
+        <div class="stage full">
+          <div class="modal">
+            <div class="mh"><div><span class="label dot">Flow</span><h4>Параметры подбора</h4></div><button class="ib"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+            <div class="mb">
+              <div class="slHead"><span>Незнакомая музыка</span><b data-out="m">0.42</b></div>
+              <div class="slA" data-sl="m"><div class="ticks"></div><div class="cur"></div><input type="range" min="0" max="100" value="42"></div>
+              <div class="tRow" style="padding-top:12px"><div>Только с известными значениями</div><button class="tA" data-toggle></button></div>
+            </div>
+            <div class="mf"><span class="hint">esc — закрыть</span><div style="display:flex;gap:6px"><button class="bC plain">Сбросить</button><button class="bC ink">Применить</button></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">11</span><h2>Статусы и уведомления</h2><p>Без цветных плашек: точка, тег, тонкий прогресс.</p></div>
+    <div class="variants">
+      <div class="v"><div class="v-head"><b>A</b><span>статус трека (кружок)</span></div>
+        <div class="stage">
+          <span style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M5.4 8.2L7.1 9.9L10.8 6.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>Скачан на устройстве</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" fill="currentColor"/></svg>Есть на сервере</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35"/></svg>Не скачан</span>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>загрузка трека</span></div>
+        <div class="stage full">
+          <div style="display:flex;align-items:center;gap:10px"><span class="ring"></span><span style="font-size:13px">Готовлю «Open Eye Signal»</span></div>
+          <div class="prog"><span>62%</span><div class="t"><i></i></div><span>14.2 МБ</span></div>
+        </div>
+      </div>
+      <div class="v"><div class="v-head"><b>C</b><span>тосты</span></div>
+        <div class="stage">
+          <div class="toast">Добавлено в «В дороге»<button class="u">Отменить</button></div>
+          <div class="toastB">Поиск в источниках · осталось 3</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section class="block">
+    <div class="block-meta"><span class="label">12</span><h2>Пустые состояния</h2><p>Вместо иконки в рамке — текст и одно действие.</p></div>
+    <div class="variants two">
+      <div class="v"><div class="v-head"><b>A</b><span>текстовая</span></div>
+        <div class="stage full"><div class="empty">
+          <span class="label">Очередь</span>
+          <h4>Здесь пока тихо</h4>
+          <p>Запусти Flow — подберём треки из коллекции и скачаем недостающие по требованию.</p>
+          <button class="bA">Запустить Flow <svg class="i arr" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </div></div>
+      </div>
+      <div class="v"><div class="v-head"><b>B</b><span>моно-глиф</span></div>
+        <div class="stage full"><div class="empty">
+<span class="glyph">│ ╷ │ ╷ ╷ │ ╷
+│ │ │ │ │ │ │
+─────────────</span>
+          <h4>Нет записей без аудио</h4>
+          <p>Всё в коллекции можно слушать.</p>
+        </div></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+// switchers
+document.querySelectorAll('[data-group]').forEach((g) => {
+  const btns = [...g.querySelectorAll('button')]
+  const bar = g.querySelector('.bar')
+  const place = () => { if (!bar) return; const on = g.querySelector('.on'); bar.style.left = on.offsetLeft + 'px'; bar.style.width = on.offsetWidth + 'px' }
+  btns.forEach((b) => b.onclick = () => { btns.forEach((x) => x.classList.toggle('on', x === b)); place() })
+  place(); addEventListener('resize', place)
+})
+// toggles
+document.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = () => b.classList.toggle('on'))
+// tick sliders
+document.querySelectorAll('[data-sl]').forEach((s) => {
+  const key = s.dataset.sl, input = s.querySelector('input'), out = document.querySelector(`[data-out="${key}"]`)
+  const ticks = s.querySelector('.ticks')
+  if (ticks) ticks.innerHTML = '<i></i>'.repeat(41)
+  const upd = () => {
+    const v = +input.value
+    out.textContent = (v / 100).toFixed(2)
+    const cur = s.querySelector('.cur'); if (cur) cur.style.left = v + '%'
+    if (ticks) [...ticks.children].forEach((t, i) => t.classList.toggle('lit', i / 40 <= v / 100))
+    const fill = s.querySelector('.fill'), knob = s.querySelector('.knob')
+    if (fill) fill.style.width = v + '%'; if (knob) knob.style.left = v + '%'
+  }
+  input.oninput = upd; upd()
+})
+// LED cells
+document.querySelectorAll('[data-cells]').forEach((c) => {
+  const out = document.querySelector(`[data-out="${c.dataset.cells}"]`)
+  const n = 20; let val = 14
+  c.innerHTML = '<button></button>'.repeat(n)
+  const cells = [...c.children]
+  const upd = () => { cells.forEach((b, i) => { b.classList.toggle('lit', i < val); b.classList.toggle('last', i === val - 1) }); out.textContent = (val / n).toFixed(2) }
+  cells.forEach((b, i) => b.onclick = () => { val = i + 1; upd() })
+  upd()
+})
+// spark
+document.querySelectorAll('[data-spark]').forEach((s) => {
+  const vals = [22,35,18,40,52,30,44,61,38,27,49,70,55,33,46,58,80,64,41,52,36,48,66,90]
+  s.innerHTML = vals.map((v, i) => `<i style="height:${v}%" class="${i === vals.length - 1 ? 'now' : v > 60 ? 'hi' : ''}"></i>`).join('')
+})
+</script>
+</body>
+</html>

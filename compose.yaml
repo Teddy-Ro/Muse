@@ -1,3 +1,4 @@
+name: muse
 services:
   wave:
     build: .
@@ -8,6 +9,8 @@ services:
       WAVE_CACHE_MB: ${WAVE_CACHE_MB:-5120}
       WAVE_HTTPS: ${WAVE_HTTPS:-}
       JAMENDO_CLIENT_ID: ${JAMENDO_CLIENT_ID:-}
+      SUBSONIC_URL: ${SUBSONIC_URL:-}
+      SUBSONIC_API_KEY: ${SUBSONIC_API_KEY:-}
     volumes:
       - library:/data
     restart: unless-stopped

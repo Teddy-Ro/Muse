@@ -7,3 +7,6 @@
 !static/**
 !samples/
 !samples/**
+
+!melora/
+!melora/*.py

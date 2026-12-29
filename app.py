@@ -1,22 +1,37 @@
-import hashlib
 import hmac
 import json
 import os
 import secrets
-import shutil
 import sqlite3
-import tempfile
 import threading
 import time
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, g, jsonify, request, send_file, session
+from flask import (
+    Flask,
+    Response,
+    abort,
+    g,
+    jsonify,
+    request,
+    send_file,
+    session,
+    stream_with_context,
+)
 from werkzeug.exceptions import HTTPException
 
 from engine import DEFAULT, MODES, WEIGHTS, clamp, config, learn, norm, rank
-from library import EXT, SCHEMA, audio_info, jamendo, metadata, parse, related, upsert
+from library import SCHEMA, jamendo, metadata, parse, related, upsert
+from melora.audio import stage
+from melora.cache import LibraryCache
+from melora.covers import COVER_EXTS, cover_path, extract_embedded_cover
+from melora.jobs import SCHEMA as JOB_SCHEMA
+from melora.jobs import Jobs, process_jobs
+from melora.providers import Catalogue, configured
+from melora.routes import source_routes
+from melora.stream import streams
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("WAVE_DATA", ROOT / "data")).resolve()
@@ -24,6 +39,9 @@ CLOUD = os.getenv("WAVE_LIBRARY")
 PASSWORD = os.getenv("WAVE_PASSWORD")
 CLIENT = os.getenv("JAMENDO_CLIENT_ID")
 LIMIT = int(os.getenv("WAVE_CACHE_MB", "5120")) * 1024**2
+catalogue = Catalogue(configured(CLIENT))
+DEFAULT_PREFETCH = 5
+MAX_PREFETCH = 30
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secrets.token_hex(32),
@@ -31,15 +49,14 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Strict",
     SESSION_COOKIE_SECURE=bool(os.getenv("WAVE_HTTPS")),
 )
-cache_lock = threading.Lock()
 rank_lock = threading.Lock()
 
 
 def initialize():
-    for folder in (DATA, DATA / "files", DATA / "cache"):
+    for folder in (DATA, DATA / "files", DATA / "cache", DATA / "covers"):
         folder.mkdir(exist_ok=True, parents=True)
     with closing(sqlite3.connect(DATA / "wave.db")) as db:
-        db.executescript(SCHEMA)
+        db.executescript(SCHEMA + JOB_SCHEMA)
 
 
 def db():
@@ -76,6 +93,19 @@ def public(t):
     m = json.loads(t["meta"])
     for k in ("vector", "cf"):
         m.pop(k, None)
+    path = t["path"] or ""
+    if streams.is_streaming(t["id"]):
+        storage = "streaming"
+    elif path.startswith("files/"):
+        storage = "file"
+    elif path.startswith("cache/") and (DATA / path).is_file():
+        storage = "cache"
+    elif path.startswith("cloud/"):
+        storage = "cloud"
+    elif t["stream"] and allowed_stream():
+        storage = "stream"
+    else:
+        storage = "none"
     return dict(
         {
             k: t[k]
@@ -93,9 +123,15 @@ def public(t):
             )
         },
         meta=m,
-        playable=bool(t["path"] or t["stream"] and allowed_stream()),
-        cloud=t["path"].startswith("cloud/"),
+        storage=storage,
+        playable=storage != "none",
+        cloud=path.startswith("cloud/"),
+        cover=f"/api/cover/{t['id']}" if cover_path(DATA, t["id"]) else None,
     )
+
+
+def jobs():
+    return Jobs(db(), DATA, catalogue, cache=library_cache())
 
 
 def json_body():
@@ -103,6 +139,9 @@ def json_body():
     if not isinstance(d, dict):
         raise ValueError("Нужен JSON")
     return d
+
+
+app.register_blueprint(source_routes(jobs, public, json_body))
 
 
 @app.before_request
@@ -133,9 +172,12 @@ def protect(r):
     r.headers["Content-Security-Policy"] = (
         "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
         "style-src 'self' 'unsafe-inline'; media-src 'self' https://*.jamendo.com https://*.jamendo.net; "
-        "img-src 'self' data:; frame-src https://www.youtube-nocookie.com"
+        "img-src 'self' data: https://*.sndcdn.com https://*.googleusercontent.com https://*.ggpht.com; "
+        "frame-src https://www.youtube-nocookie.com"
     )
-    if request.path.startswith("/api/"):
+    if request.path.startswith("/api/cover/"):
+        r.headers["Cache-Control"] = "public, max-age=604800"
+    elif request.path.startswith("/api/"):
         r.headers["Cache-Control"] = "private, no-store"
     return r
 
@@ -193,6 +235,30 @@ def allowed_stream():
     return g.stream_allowed
 
 
+def _touch_list(pid):
+    activity = get("list_activity", {})
+    activity[str(pid)] = time.time()
+    put("list_activity", activity)
+
+
+def _ordered_lists(con):
+    activity = get("list_activity", {})
+    rows = con.execute(
+        """select l.id, l.name, count(i.tid) as n, coalesce(max(t.last), 0) as last_played
+           from lists l
+           left join items i on l.id = i.pid
+           left join tracks t on t.id = i.tid
+           group by l.id"""
+    ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["activity"] = max(float(item.pop("last_played") or 0), float(activity.get(str(row["id"]), 0)))
+        result.append(item)
+    result.sort(key=lambda x: (x["activity"], x["id"]), reverse=True)
+    return result
+
+
 @app.get("/api/state")
 def state():
     con = db()
@@ -210,17 +276,17 @@ def state():
         learned=get("weights", WEIGHTS),
         permissions=get("permissions", {}),
         password=bool(PASSWORD),
-        lists=[
-            dict(x)
-            for x in con.execute(
-                "select id,name,count(tid) n from lists left join items on id=pid group by id order by id desc"
-            )
-        ],
+        lists=_ordered_lists(con),
         presets={k: json.loads(v) for k, v in con.execute("select * from presets")},
         rules=dict(con.execute("select * from artists")),
+        sources=list(catalogue.providers),
+        pending=jobs().summary().get("pending", 0),
+        canDownload=jobs().can_download(),
         cloud=bool(CLOUD),
         jamendo=bool(CLIENT),
         cache=LIMIT // 1024**2,
+        prefetch=get("prefetch", DEFAULT_PREFETCH),
+        maxPrefetch=MAX_PREFETCH,
     )
 
 
@@ -228,12 +294,20 @@ def state():
 def settings():
     d = json_body()
     with db():
+        if "prefetch" in d:
+            n = d["prefetch"]
+            if type(n) is not int or not 0 <= n <= MAX_PREFETCH:
+                raise ValueError(f"Укажи целое число треков от 0 до {MAX_PREFETCH}")
+            put("prefetch", n)
         if "cfg" in d:
             put("cfg", config(d["cfg"]))
         if "permissions" in d:
             put(
                 "permissions",
-                {k: bool(d["permissions"].get(k)) for k in ("listenbrainz", "jamendo", "youtube")},
+                {
+                    k: bool(d["permissions"].get(k))
+                    for k in ("listenbrainz", "jamendo", "automatic", *catalogue.providers)
+                },
             )
         if "preset" in d:
             name = str(d["preset"]).strip()[:60]
@@ -275,6 +349,109 @@ def single(i):
     return jsonify(public(track(i)))
 
 
+def _available_cover_ids():
+    folder = DATA / "covers"
+    if not folder.is_dir():
+        return set()
+    ids = set()
+    for entry in os.scandir(folder):
+        if entry.is_file():
+            stem, dot, ext = entry.name.partition(".")
+            if dot and f".{ext}" in COVER_EXTS and stem.isdigit():
+                ids.add(int(stem))
+    return ids
+
+
+def _first_cover(raw_ids, cover_ids):
+    if not raw_ids or not cover_ids:
+        return None
+    for part in raw_ids.split(","):
+        if part.isdigit() and int(part) in cover_ids:
+            return f"/api/cover/{part}"
+    return None
+
+
+@app.get("/api/artists")
+def artists():
+    a = request.args
+    con = db()
+    q = norm(a.get("q", ""))
+    cond = ["trim(artist) != ''"]
+    params = []
+    if q:
+        cond.append("instr(substr(key, 1, instr(key, char(10)) - 1), ?) > 0")
+        params.append(q)
+    if a.get("liked") in ("1", "true"):
+        cond.append("liked=1")
+    offset = max(0, int(a.get("offset", 0)))
+    limit = max(1, min(100, int(a.get("limit", 50))))
+    rows = con.execute(
+        f"""select artist as name, count(*) as count, group_concat(id) as ids
+            from tracks where {' and '.join(cond)}
+            group by artist
+            order by count desc, lower(artist) asc
+            limit ? offset ?""",
+        [*params, limit + 1, offset],
+    ).fetchall()
+    cover_ids = _available_cover_ids()
+    return jsonify(
+        rows=[
+            {
+                "name": r["name"],
+                "count": r["count"],
+                "cover": _first_cover(r["ids"], cover_ids),
+            }
+            for r in rows[:limit]
+        ],
+        more=len(rows) > limit,
+    )
+
+
+@app.get("/api/albums")
+def albums():
+    a = request.args
+    con = db()
+    q = norm(a.get("q", ""))
+    album_expr = "trim(coalesce(json_extract(meta, '$.album'), ''))"
+    cond = [f"{album_expr} != ''"]
+    params = []
+    if q:
+        con.create_function("w_norm", 1, lambda s: norm(s or ""))
+        cond.append(
+            f"(instr(w_norm({album_expr}), ?) > 0 or instr(substr(key, 1, instr(key, char(10)) - 1), ?) > 0)"
+        )
+        params.extend((q, q))
+    if a.get("liked") in ("1", "true"):
+        cond.append("liked=1")
+    offset = max(0, int(a.get("offset", 0)))
+    limit = max(1, min(100, int(a.get("limit", 50))))
+    rows = con.execute(
+        f"""select {album_expr} as name, artist,
+                   max(nullif(json_extract(meta, '$.year'), '')) as year,
+                   count(*) as count,
+                   group_concat(id) as ids
+            from tracks where {' and '.join(cond)}
+            group by {album_expr}, artist
+            order by count desc, lower(name) asc, lower(artist) asc
+            limit ? offset ?""",
+        [*params, limit + 1, offset],
+    ).fetchall()
+    cover_ids = _available_cover_ids()
+    return jsonify(
+        rows=[
+            {
+                "name": r["name"],
+                "artist": r["artist"],
+                "year": r["year"] if r["year"] is not None else "",
+                "count": r["count"],
+                "cover": _first_cover(r["ids"], cover_ids),
+            }
+            for r in rows[:limit]
+        ],
+        more=len(rows) > limit,
+    )
+
+
 @app.get("/api/tracks")
 def tracks():
     a = request.args
@@ -287,6 +464,9 @@ def tracks():
     if a.get("artist"):
         cond.append("artist=?")
         params.append(a["artist"])
+    if a.get("album"):
+        cond.append("trim(coalesce(json_extract(meta,'$.album'),''))=?")
+        params.append(a["album"].strip())
     kind = a.get("kind")
     if kind in ("liked", "recent", "audio", "missing", "rejected", "reports"):
         cond.append(
@@ -304,15 +484,16 @@ def tracks():
     if kind == "recent":
         sort = "last desc"
     offset = max(0, int(a.get("offset", 0)))
+    limit = max(1, min(100, int(a.get("limit", 50))))
     rows = (
         db()
         .execute(
-            f"select * from tracks where {' and '.join(cond)} order by {sort} limit 51 offset ?",
-            [*params, offset],
+            f"select * from tracks where {' and '.join(cond)} order by {sort} limit ? offset ?",
+            [*params, limit + 1, offset],
         )
         .fetchall()
     )
-    return jsonify(rows=[public(t) for t in rows[:50]], more=len(rows) > 50)
+    return jsonify(rows=[public(t) for t in rows[:limit]], more=len(rows) > limit)
 
 
 def playlist(name):
@@ -330,13 +511,19 @@ def edit_list():
         pid = d.get("pid") or playlist(d.get("name", ""))
         if d.get("delete"):
             db().execute("delete from lists where id=?", (pid,))
-        elif d.get("id"):
-            sql = (
-                "delete from items where pid=? and tid=?"
-                if d.get("remove")
-                else "insert or ignore into items values(?,?)"
-            )
-            db().execute(sql, (pid, d["id"]))
+            activity = get("list_activity", {})
+            if str(pid) in activity:
+                activity.pop(str(pid), None)
+                put("list_activity", activity)
+        else:
+            if d.get("id"):
+                sql = (
+                    "delete from items where pid=? and tid=?"
+                    if d.get("remove")
+                    else "insert or ignore into items values(?,?)"
+                )
+                db().execute(sql, (pid, d["id"]))
+            _touch_list(pid)
     return jsonify(pid=pid)
 
 
@@ -366,6 +553,10 @@ def ingest():
             raise ValueError("Не найдено строк вида «Исполнитель — Трек»")
         if demo:
             db().execute("update tracks set known=1 where id=?", (start,))
+        else:
+            if pid:
+                _touch_list(pid)
+            jobs().enqueue(ids, automatic=True)
     return jsonify(count=len(ids), seed=start if demo else None, pid=pid)
 
 
@@ -393,80 +584,91 @@ def import_features():
     return jsonify(count=count)
 
 
+@app.get("/api/cover/<int:i>")
+def cover(i):
+    path = cover_path(DATA, i)
+    if not path:
+        abort(404)
+    return send_file(path, conditional=True)
+
+
+@app.post("/api/prepare/<int:i>")
+def prepare_track(i):
+    track(i)
+    data = request.get_json(silent=True) or {}
+    raw_protect = data.get("protect") if isinstance(data, dict) else None
+    protect = []
+    if isinstance(raw_protect, list):
+        protect = [int(x) for x in raw_protect[:30] if isinstance(x, int) and not isinstance(x, bool)]
+    ok, is_streaming = jobs().ensure_stream(
+        i, protect=protect, cache=library_cache(), wait_complete=False
+    )
+    return jsonify(ready=ok, streaming=is_streaming, track=public(track(i)))
+
+
 @app.post("/api/upload")
 def upload():
     f = request.files["file"]
-    ext = Path(f.filename).suffix.lower()
-    if ext not in EXT:
-        raise ValueError("Нужен поддерживаемый аудиофайл")
-    with tempfile.NamedTemporaryFile(dir=DATA, suffix=ext, delete=False) as file:
-        temp = Path(file.name)
-        f.save(file)
-    try:
-        info = audio_info(str(temp), f.filename)
-        with temp.open("rb") as fh:
-            name = hashlib.file_digest(fh, "sha256").hexdigest() + ext
-        path = "files/" + name
-        with db():
-            if request.form.get("id"):
-                t = track(int(request.form["id"]))
-                info.update(artist=t["artist"], title=t["title"])
-            i = upsert(db(), info, "file", path)
-            temp.replace(DATA / path)
-        return jsonify(public(track(i)))
-    finally:
-        temp.unlink(missing_ok=True)
+    with stage(DATA, f.filename or "", iter(lambda: f.stream.read(65536), b"")) as file, db():
+        info = file.info
+        if request.form.get("id"):
+            t = track(int(request.form["id"]))
+            info.update(artist=t["artist"], title=t["title"])
+        i = upsert(db(), info, "file", file.relative)
+        file.publish(DATA)
+    extract_embedded_cover(DATA, i, DATA / file.relative)
+    return jsonify(public(track(i)))
 
 
-def resolve(t):
-    path = t["path"]
-    if not path.startswith("cloud/"):
-        return DATA / path
-    if not CLOUD:
-        abort(404)
-    src = (Path(CLOUD) / path[6:]).resolve()
-    if not src.is_relative_to(Path(CLOUD).resolve()):
-        abort(403)
-    cache = DATA / "cache"
-    dst = cache / (str(t["id"]) + src.suffix.lower())
-    with cache_lock:
-        if dst.is_file():
-            dst.touch()
-            return dst
-        if not src.is_file():
-            abort(404)
-        size = src.stat().st_size
-        if size > LIMIT:
-            return src
-        pins = {str(x[0]) for x in db().execute("select id from tracks where liked")}
-        files = sorted(cache.glob("*"), key=lambda p: p.stat().st_mtime)
-        total = sum(p.stat().st_size for p in files)
-        for f in files:
-            if total + size <= LIMIT:
-                break
-            if f.stem not in pins:
-                total -= f.stat().st_size
-                f.unlink()
-        if total + size > LIMIT or shutil.disk_usage(DATA).free < size + 100 * 1024**2:
-            return src
-        with tempfile.NamedTemporaryFile(dir=DATA, delete=False) as tmp:
-            try:
-                with src.open("rb") as inp:
-                    shutil.copyfileobj(inp, tmp)
-                tmp.flush()
-                Path(tmp.name).replace(dst)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
-        return dst
+def library_cache():
+    return LibraryCache(db(), DATA, CLOUD, LIMIT)
+
+
+@app.post("/api/prefetch")
+def prefetch():
+    d = json_body()
+    queue = d["queue"]
+    if not isinstance(queue, list) or not 1 <= len(queue) <= get("prefetch", DEFAULT_PREFETCH):
+        return jsonify(cached=False)
+    # One request per file. Earlier queue entries take priority in a small cache.
+    t = track(int(queue[-1]))
+    protect = [d["current"], *queue[:-1]]
+    if CLOUD and t["path"].startswith("cloud/"):
+        try:
+            file = library_cache().resolve(t, protect=protect)
+        except OSError:
+            return jsonify(cached=False)
+        return jsonify(cached=file.parent == DATA / "cache")
+    if (not t["path"] or (t["path"].startswith("cache/") and not (DATA / t["path"]).is_file())) and not (
+        t["stream"] and allowed_stream()
+    ):
+        if jobs().can_download():
+            return jsonify(cached=jobs().ensure(t["id"], protect=protect, cache=library_cache()))
+    return jsonify(cached=False)
 
 
 @app.get("/api/play/<int:i>")
 def play(i):
     t = track(i)
     if t["path"]:
-        file = resolve(t)
-        if file.is_file():
+        try:
+            file = library_cache().resolve(t)
+        except PermissionError:
+            abort(403)
+        except FileNotFoundError:
+            file = None
+            if not streams.is_streaming(i) and t["path"].startswith("cache/"):
+                with db():
+                    db().execute("update tracks set path='' where id=? and path=?", (i, t["path"]))
+        if file is not None and file.is_file():
             return send_file(file, conditional=True)
+    active = streams.get(i)
+    if active is not None:
+        return Response(
+            stream_with_context(active.iter_bytes()),
+            mimetype=active.mime,
+            headers={"Accept-Ranges": "none", "Cache-Control": "no-store"},
+        )
     if t["stream"] and get("permissions", {}).get("jamendo"):
         return app.redirect(t["stream"])
     abort(404)
@@ -474,23 +676,7 @@ def play(i):
 
 @app.post("/api/scan")
 def scan():
-    if not CLOUD or not Path(CLOUD).is_dir():
-        raise ValueError("Настрой WAVE_LIBRARY на сервере")
-    n = 0
-    base = Path(CLOUD).resolve()
-    for p in base.rglob("*"):
-        if p.suffix.lower() not in EXT or not p.resolve().is_relative_to(base):
-            continue
-        try:
-            info = audio_info(str(p), p.name)
-            with db():
-                i = upsert(db(), info, "cloud", "cloud/" + str(p.relative_to(base)))
-                with cache_lock:
-                    (DATA / "cache" / (str(i) + p.suffix.lower())).unlink(missing_ok=True)
-                n += 1
-        except (ValueError, OSError):
-            continue
-    return jsonify(count=n)
+    return jsonify(count=library_cache().scan())
 
 
 @app.post("/api/seeds")
@@ -499,7 +685,7 @@ def suggest_seeds():
     cfg = config(json_body()["cfg"])
     con = db()
     source = cfg["source"]
-    where = "(t.liked or t.last>0 or t.origin in ('file','cloud','import') or exists(select 1 from items where tid=t.id))"
+    where = "(t.liked or t.last>0 or t.origin in ('file','cloud','import','subsonic','openverse') or exists(select 1 from items where tid=t.id))"
     args = []
     if source == "track":
         where = "t.id=?"
@@ -512,6 +698,8 @@ def suggest_seeds():
         args = [cfg["seed"]]
     if source == "recent":
         where = "t.last>0"
+    if source == "liked":
+        where = "t.liked=1"
     order = "last desc" if source == "recent" else "liked desc, last desc, random()"
     rows = con.execute(
         f"select id,artist,title from tracks t where {where} and not disliked and not reported order by {order} limit 40",
@@ -541,9 +729,12 @@ def discover():
             t = track(int(d["id"]))
             pairs = related(t["artist"], t["title"])
             with db():
+                ids = []
                 for data, strength in pairs:
                     i = upsert(db(), data, "listenbrainz")
+                    ids.append(i)
                     db().execute("insert or replace into links values(?,?,?)", (t["id"], i, strength))
+                jobs().enqueue(ids, automatic=True)
             return jsonify(count=len(pairs))
         if provider == "jamendo" and CLIENT:
             results = list(jamendo(CLIENT, str(d["query"])[:150]))
@@ -562,16 +753,27 @@ def wave():
     c = config(d["cfg"])
     con = db()
     audio = d.get("audio", True)
+    on_demand = bool(d.get("onDemand")) and jobs().can_download()
     exclude = {int(i) for i in d.get("exclude", [])[:2000]}
-    if audio and not get("permissions", {}).get("jamendo"):
+    if audio and not on_demand and not get("permissions", {}).get("jamendo"):
         exclude.update(x[0] for x in con.execute("select id from tracks where path='' and stream!=''"))
+    if audio and on_demand:
+        now = time.time()
+        exclude.update(
+            x[0]
+            for x in con.execute(
+                """select tid from source_jobs
+                   where (state='missing' and updated>?) or (state='error' and updated>?)""",
+                (now - 86400, now - 3600),
+            )
+        )
     with rank_lock, con:
         # The compact catalogue scan and streamed candidate scan need a consistent snapshot.
         con.execute("begin")
         rows, stats = rank(
             con,
             c,
-            audio,
+            audio and not on_demand,
             exclude,
             d.get("tail", [])[-100:],
             [(int(i), float(v)) for i, v in d.get("context", [])[-10:]],
@@ -589,6 +791,7 @@ REWARDS = {
     "finish": 0.68,
     "skip": 0.22,
     "repeat": 0.84,
+    "play": None,
     "later": None,
     "known": None,
     "report": None,
@@ -629,6 +832,8 @@ def event():
         )
         if act in updates:
             db().execute(f"update tracks set {updates[act]} where id=?", (i,))
+            if act == "like":
+                library_cache().promote_liked(i)
         elif act in ("finish", "skip", "progress", "repeat", "leave"):
             db().execute(
                 """update tracks set last=?,fraction=max(fraction,?),plays=plays+?,
@@ -668,12 +873,63 @@ def event():
             reward = 0.5 + (reward - 0.5) * 0.5
         if reward is not None and c["auto"] and c["feedback"] and f:
             version(learn(get("weights", WEIGHTS), f, reward), act)
-        if act not in ("progress", "leave"):
+        if act == "play":
+            db().execute("update tracks set last=? where id=?", (now, i))
+            prev = db().execute(
+                "select tid,at from events where action='play' order by id desc limit 1"
+            ).fetchone()
+            if prev is None or prev["tid"] != i or now - prev["at"] > 15:
+                db().execute(
+                    "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
+                    (i, act, now, reward, json.dumps(f)),
+                )
+        elif act not in ("progress", "leave"):
             db().execute(
                 "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
                 (i, act, now, reward, json.dumps(f)),
             )
     return jsonify(track=public(track(i)), learned=get("weights", WEIGHTS))
+
+
+_HISTORY_PRIORITY = {"finish": 3, "repeat": 3, "skip": 2, "play": 1}
+
+
+@app.get("/api/history")
+def history():
+    con = db()
+    offset = max(0, int(request.args.get("offset", 0)))
+    limit = max(1, min(100, int(request.args.get("limit", 50))))
+    raw = con.execute(
+        """select e.tid,e.action,e.at from events e
+           join tracks t on t.id=e.tid
+           where e.action in ('play','finish','repeat','skip')
+           order by e.id desc limit 1000"""
+    ).fetchall()
+    entries = []
+    for row in raw:
+        tid, action, at = row["tid"], row["action"], row["at"]
+        if entries and entries[-1]["tid"] == tid and abs(entries[-1]["at"] - at) <= 600:
+            if _HISTORY_PRIORITY.get(action, 0) > _HISTORY_PRIORITY.get(entries[-1]["action"], 0):
+                entries[-1]["action"] = action
+            continue
+        entries.append({"tid": tid, "action": action, "at": at})
+    if not entries:
+        fallback = con.execute(
+            "select * from tracks where last>0 order by last desc limit ? offset ?",
+            (limit + 1, offset),
+        ).fetchall()
+        return jsonify(
+            rows=[{"track": public(t), "at": t["last"], "action": "play"} for t in fallback[:limit]],
+            more=len(fallback) > limit,
+        )
+    page_items = entries[offset : offset + limit]
+    more = len(entries) > offset + limit
+    rows = []
+    for item in page_items:
+        t = con.execute("select * from tracks where id=?", (item["tid"],)).fetchone()
+        if t:
+            rows.append({"track": public(t), "at": item["at"], "action": item["action"]})
+    return jsonify(rows=rows, more=more)
 
 
 @app.post("/api/artist")
@@ -763,10 +1019,11 @@ if __name__ == "__main__":
     host = os.getenv("WAVE_HOST", "127.0.0.1")
     if host != "127.0.0.1" and not PASSWORD:
         raise SystemExit("Set WAVE_PASSWORD before exposing Wave")
+    threading.Thread(target=process_jobs, args=(app.app_context, jobs), daemon=True).start()
     serve(
         app,
         host=host,
         port=int(os.getenv("PORT", "8765")),
-        threads=4,
+        threads=8,
         max_request_body_size=151 * 1024**2,
     )

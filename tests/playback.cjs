@@ -1,7 +1,7 @@
 // Playback and Android-style Media Session checks with silent files in an empty local test database.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
-const origin = 'http://127.0.0.1:8766'
+const origin = 'http://127.0.0.1:' + (process.env.PORT || '8766')
 
 function silentFile(name, seconds) {
   const len = Math.round(16000 * seconds)
@@ -63,12 +63,17 @@ async function check(browser) {
       .first()
       .click()
   await click('[data-act=go][data-id=library]')
+  await click('[data-act=libTab][data-id=tracks]')
+  await click('[data-act=filter][data-id=""]')
   await click('[data-act=pick][data-id="' + a.id + '"]')
   await playing(a.id)
-  await click('#player [data-act=expand]')
-  await page.waitForSelector('#fullSeek')
-  assert.equal(await page.locator('#nowPlaying h2').textContent(), 'First')
-  assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= innerWidth))
+  // Clicking a track in Library keeps user on Library and shows mini-player
+  assert.ok(await page.locator('#query').isVisible())
+  await page.waitForSelector('#player:not([hidden])')
+  await click('#player [data-act=go][data-id=listen]')
+  await page.waitForSelector('#seek')
+  assert.equal(await page.locator('.hero-now h1').textContent(), 'First')
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   if (process.env.WAVE_SCREENSHOT) await page.screenshot({ path: process.env.WAVE_SCREENSHOT })
   await act('seekto', { seekTime: 12 })
   await page.waitForFunction(() => audio.currentTime >= 12)
@@ -88,7 +93,7 @@ async function check(browser) {
   await playing(a.id)
   await act('nexttrack')
   await playing(c.id)
-  assert.equal(await page.locator('#nowPlaying h2').textContent(), 'Third')
+  assert.equal(await page.locator('.hero-now h1').textContent(), 'Third')
   await playing(b.id)
   await page.waitForFunction(async (id) => (await (await fetch('/api/track/' + id)).json()).plays === 1, c.id)
   assert.equal((await api('track/' + a.id)).plays, 0)
@@ -104,6 +109,7 @@ async function check(browser) {
     if (n === 2) await gate
     await route.fulfill({ json: { rows: n === 1 ? [c] : n === 2 ? [b] : [], stats: {} } })
   })
+  await click('[data-act=go][data-id=flow]')
   await click('[data-act=launch]')
   await playing(c.id)
   await page.waitForFunction(() => audio.ended)
@@ -115,7 +121,7 @@ async function check(browser) {
   await page.waitForFunction(() => !navigator.onLine)
   await act('previoustrack')
   await page.waitForFunction(() => audio.error !== null)
-  await page.waitForFunction(() => document.querySelector('#note').textContent.includes('Связь прервалась'))
+  await page.waitForFunction(() => document.querySelector('#note').textContent.includes('Connection lost'))
   await ctx.setOffline(false)
   await playing(c.id)
   await playing(b.id)

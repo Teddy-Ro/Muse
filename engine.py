@@ -78,7 +78,7 @@ def config(raw):
             c[k] = str(val)[:500]
         elif val is not None or default is not None:
             c[k] = clamp(val)
-    if c["source"] not in ("all", "recent", "artist", "track", "list") or c["mode"] not in MODES:
+    if c["source"] not in ("all", "liked", "recent", "artist", "track", "list") or c["mode"] not in MODES:
         raise ValueError("Неизвестный источник или режим")
     if c["start"] > c["end"]:
         raise ValueError("Проверь диапазон лет")
@@ -204,7 +204,9 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             recent.append((last, i))
         if (
             src == "all"
-            and (liked or plays or i in lists or origin in ("file", "cloud", "import"))
+            and (liked or plays or i in lists or origin in ("file", "cloud", "import", "subsonic", "openverse"))
+            or src == "liked"
+            and liked
             or src == "track"
             and str(i) == seed
             or src == "list"
