@@ -34,9 +34,21 @@ const sourceIcon = (k) =>
       ? 'list-music'
       : k === 'artist'
         ? 'mic'
-        : k === 'track'
-          ? 'music-2'
-          : 'layers'
+        : k === 'album'
+          ? 'disc-3'
+          : k === 'track'
+            ? 'music-2'
+            : 'layers'
+const tagSource = (t, src) => ({
+  ...t,
+  queueSource: src || t.queueSource || { type: 'library', name: 'Library', id: null },
+})
+const sourceKey = (src) => (src ? `${src.type}:${src.id ?? src.name}` : 'library:Library')
+const queueDividerLabel = (src) => {
+  if (!src) return 'Queue'
+  if (src.type === 'manual') return src.name || 'Added to queue'
+  return `From: ${src.name}`
+}
 
 function brandMark() {
   return `<span class="brand-mark" aria-label="Muse"><svg class="mark-svg" viewBox="0 0 64 56" fill="none" aria-hidden="true">
@@ -91,8 +103,9 @@ const sources = {
   all: 'Entire library',
   liked: 'Favorites',
   recent: 'Recent',
-  track: 'Track',
+  album: 'Album',
   artist: 'Artist',
+  track: 'Track',
   list: 'Playlist',
 }
 
@@ -167,6 +180,8 @@ let draft
 let scrollObserver = null
 let loadingMore = false
 let searchSeq = 0
+let justShuffled = false
+let shuffleTimer = null
 
 const preparingIds = new Set()
 const failedIds = new Set()
@@ -337,6 +352,10 @@ function coverEl(t, opts = {}) {
 }
 
 function sourceName() {
+  if (c.source === 'album') {
+    const raw = String(c.seed || '')
+    return raw.includes('\n') ? raw.split('\n', 2)[1] : raw || sources.album
+  }
   return (
     {
       list: state.lists.find((l) => l.id == c.seed)?.name,
@@ -497,6 +516,50 @@ function syncPlaybackUI() {
   else syncCurrentRows()
 }
 
+function positionQueueAtCurrent(smooth = false) {
+  const scrollBox = $('#queueScroll')
+  const curRow = scrollBox?.querySelector('[data-current="true"]')
+  if (!scrollBox || !curRow) return
+  scrollBox.scrollTo({ top: Math.max(0, curRow.offsetTop), behavior: smooth ? 'smooth' : 'instant' })
+}
+
+function renderQueueItemsHtml(pastItems, currentItem, upcomingItems) {
+  const parts = []
+  let idx = 0
+  if (pastItems.length) {
+    parts.push('<div class="queue-past-hint">Previous in session</div>')
+    for (let i = 0; i < pastItems.length; i++) {
+      parts.push(renderRow(pastItems[i], idx++, { isPast: true, isCurrent: false, pickAct: 'pickPast', pickId: i }))
+    }
+  }
+  if (currentItem) {
+    parts.push(renderRow(currentItem, idx++, { isCurrent: true, pickAct: 'pause', pickId: currentItem.id }))
+  }
+  let prevKey = null
+  for (let i = 0; i < upcomingItems.length; i++) {
+    const tr = upcomingItems[i]
+    const sKey = sourceKey(tr.queueSource)
+    if (sKey !== prevKey) {
+      parts.push(
+        `<div class="queue-divider">${icon(sourceIcon(tr.queueSource?.type))}<span>${e(queueDividerLabel(tr.queueSource))}</span></div>`,
+      )
+      prevKey = sKey
+    }
+    const rowHtml = renderRow(tr, idx++, { isCurrent: false, pickAct: 'pick', pickId: tr.id })
+    if (justShuffled) {
+      parts.push(
+        rowHtml.replace(
+          'class="row track',
+          `style="--stagger:${Math.min(i, 8) * 32}ms" class="row track shuffled`,
+        ),
+      )
+    } else {
+      parts.push(rowHtml)
+    }
+  }
+  return parts.join('')
+}
+
 // --- Screen 1: Listen (Hero + Unified Queue Timeline) ---
 function renderListen() {
   const t = current
@@ -575,42 +638,34 @@ function renderListen() {
         </div>
       </section>`
 
-  const unified = [
-    ...past.slice(-20).map((tr, i) => ({ t: tr, isPast: true, isCurrent: false, pickAct: 'pickPast', pickId: i })),
-    ...(current ? [{ t: current, isPast: false, isCurrent: true, pickAct: 'pause', pickId: current.id }] : []),
-    ...queue.map((tr) => ({ t: tr, isPast: false, isCurrent: false, pickAct: 'pick', pickId: tr.id })),
-  ]
+  const pastSlice = past.slice(-20)
+  const hasAny = pastSlice.length > 0 || Boolean(current) || queue.length > 0
 
   $('#view').innerHTML = `${heroHtml}
     <section class="queue-wrap" id="next">
       <div class="qhead">
         <h2>Queue</h2>
         <div class="qactions">
+          ${queue.length > 1 ? `<button class="btn ghost ${justShuffled ? 'is-shuffling' : ''}" data-act="shuffleQueue" title="Shuffle queue">${icon('shuffle')}<span>Shuffle</span></button>` : ''}
           ${current ? `<button class="btn ghost" data-act="scrollCurrent">${icon('audio-lines')}<span>Jump to current</span></button>` : ''}
           ${queue.length ? `<button class="btn ghost" data-act="clear">${icon('list-x')}<span>Clear</span></button>` : ''}
         </div>
       </div>
-      <div class="track-list">
-        ${
-          unified.length
-            ? unified
-                .map((item, idx) =>
-                  renderRow(item.t, idx, {
-                    isPast: item.isPast,
-                    isCurrent: item.isCurrent,
-                    pickAct: item.pickAct,
-                    pickId: item.pickId,
-                  }),
-                )
-                .join('')
-            : `<div class="empty-clean"><span class="kicker">Queue</span><h3>Nothing playing yet</h3><p>Start Flow or choose a track from your library.</p><div class="wrap"><button class="btn primary" data-act="launch">Start Flow</button><button class="btn" data-act="go" data-id="library">Open Library</button></div></div>`
-        }
+      <div class="queue-scroll" id="queueScroll">
+        <div class="track-list">
+          ${
+            hasAny
+              ? renderQueueItemsHtml(pastSlice, current, queue)
+              : `<div class="empty-clean"><span class="kicker">Queue</span><h3>Nothing playing yet</h3><p>Start Flow or choose a track from your library.</p><div class="wrap"><button class="btn primary" data-act="launch">Start Flow</button><button class="btn" data-act="go" data-id="library">Open Library</button></div></div>`
+          }
+        </div>
       </div>
     </section>`
 
   drawWaveform()
   const seekInp = $('#seek')
   if (seekInp) seekInp.oninput = (evt) => seek(audio, evt.target.value * audio.duration)
+  requestAnimationFrame(() => positionQueueAtCurrent(false))
 }
 
 function drawWaveform() {
@@ -990,6 +1045,7 @@ async function renderPlaylistPage() {
     queryParams: { list: pid },
     emptyText: 'This playlist is empty',
     actionsHtml: `<button class="play-circle" data-act="playCollection" aria-label="Play all" title="Play all">${icon('play')}</button>
+      ${state.canDownload ? `<button class="btn ghost" data-act="downloadPlaylist" data-id="${pid}">${icon('download')}<span>Download all</span></button>` : ''}
       <button class="btn ${isPinned ? 'accent' : ''}" data-act="togglePin" data-id="${pid}">${icon('pin')}<span>${isPinned ? 'Pinned' : 'Pin'}</span></button>
       <button class="btn ghost" data-act="fromlist" data-id="${pid}">${icon('radio')}<span>Flow from playlist</span></button>
       <button class="icon-btn" data-act="deleteList" data-id="${pid}" title="Delete playlist" aria-label="Delete playlist">${icon('trash-2')}</button>`,
@@ -1009,6 +1065,7 @@ async function renderAlbumPage() {
     queryParams: { album: activeAlbum.name, artist: activeAlbum.artist },
     emptyText: 'No tracks found for this album',
     actionsHtml: `<button class="play-circle" data-act="playCollection" aria-label="Play album" title="Play album">${icon('play')}</button>
+      <button class="btn ghost" data-act="fromalbum" data-id="${e(activeAlbum.artist + '\n' + activeAlbum.name)}">${icon('disc-3')}<span>Flow from album</span></button>
       <button class="btn ghost" data-act="fromartist" data-id="${e(activeAlbum.artist)}">${icon('radio')}<span>Flow by artist</span></button>`,
   })
 }
@@ -1084,6 +1141,7 @@ function renderOnlineRow(song, idx) {
     ${song.inLibrary ? '<span class="in-lib-badge">In library</span>' : ''}
     ${dur ? `<time class="row-time badge">${dur}</time>` : ''}
     <div class="online-acts">
+      ${ib('likeOnline', 'heart', song.liked ? 'Remove like' : 'Like', idx, song.liked ? 'liked' : '')}
       <button class="btn tinted" data-act="addOnline" data-id="${idx}" ${song.inLibrary ? 'disabled' : ''}>${song.inLibrary ? 'Saved' : 'Add'}</button>
     </div>
   </div>`
@@ -1762,6 +1820,7 @@ function refill(reset = false) {
   if (!waveMode) return
   const rev = ++revision
   if (reset) cycle = recentIds()
+  const flowCtx = { type: 'flow', name: modes[c.mode][0], id: c.mode }
   const pending = requestWave(true, cycle.slice(-1500), recentIds())
     .then((r) => {
       if (rev !== revision || !waveMode) return
@@ -1769,7 +1828,7 @@ function refill(reset = false) {
       const keepCount = reset ? 0 : Math.max(state.prefetch || 5, 5)
       const kept = reset ? [] : queue.filter((t) => !t.queuedByUser).slice(0, keepCount)
       const omitted = new Set([...cycle, ...pinned.map((t) => t.id), ...kept.map((t) => t.id)])
-      const incoming = r.rows.filter((t) => !omitted.has(t.id))
+      const incoming = r.rows.filter((t) => !omitted.has(t.id)).map((t) => tagSource(t, flowCtx))
       queue = [...kept, ...incoming, ...pinned]
       remember(queue)
       if (page === 'listen') renderListen()
@@ -1795,7 +1854,8 @@ async function launch() {
   cycle = []
   past = []
   waveMode = true
-  playContext = { type: 'flow', name: modes[c.mode][0], id: null }
+  const flowCtx = { type: 'flow', name: modes[c.mode][0], id: c.mode }
+  playContext = flowCtx
   const rev = ++revision
   const r = await requestWave(true).catch((err) => {
     if (rev === revision) stopWave()
@@ -1812,7 +1872,7 @@ async function launch() {
     return
   }
   remember(r.rows)
-  queue = r.rows
+  queue = r.rows.map((t) => tagSource(t, flowCtx))
   play(queue.shift(), true)
   await go('listen')
 }
@@ -1949,7 +2009,7 @@ function menu(t, anchor) {
   const canRemoveFromList = page === 'playlist' && Boolean(pid)
   popover.open(
     `<div class="ctx-head">${coverEl(t)}<div class="grow"><b>${e(t.title)}</b><small>${e(t.artist)}</small></div>${availIcon(t, false)}</div>
-    ${t.playable ? item('pick', 'play', 'Play') + item('enqueue', 'list-end', 'Add to queue') : item('prepare', 'download', 'Download track') + item('attach', 'upload', 'Attach audio file')}
+    ${t.playable ? item('pick', 'play', 'Play') + item('playNext', 'skip-forward', 'Play next') + item('enqueue', 'list-end', 'Add to queue') : item('prepare', 'download', 'Download track') + item('attach', 'upload', 'Attach audio file')}
     ${!t.playable ? item('sourceOne', 'search', 'Find audio automatically') + item('sourceSearch', 'music-2', 'Choose version') : ''}
     <div class="ctx-sep"></div>
     ${item('addTo', 'list-plus', 'Add to playlist')}
@@ -1976,27 +2036,107 @@ function menu(t, anchor) {
 
 async function setSource(src, seed = '') {
   if (src === 'list' && !seed) {
+    sheet.classList.add('picker-modal')
     modal(
       'Choose playlist',
-      `<div class="choice-list">
-        <button class="choice ${c.source === 'liked' ? 'on' : ''}" data-act="setSource" data-id="liked"><span class="choice-left">${icon('heart')}<span>Favorites</span></span><span class="mono muted">${state.stats.likes}</span></button>
-        ${state.lists.map((l) => `<button class="choice ${c.source === 'list' && c.seed == l.id ? 'on' : ''}" data-act="fromlist" data-id="${l.id}"><span class="choice-left">${icon('list-music')}<span>${e(l.name)}</span></span><span class="mono muted">${l.n}</span></button>`).join('')}
-      </div>` + (state.lists.length ? '' : btn('newlist', 'plus', 'Create playlist', 'btn')),
+      `<label class="seed-search">${icon('search')}<input id="choose" type="search" placeholder="Filter playlists…"></label>
+      <div class="seed-grid" id="choices"></div>`,
     )
+    const draw = () => {
+      const box = $('#choices')
+      if (!box) return
+      const q = ($('#choose')?.value || '').trim().toLowerCase()
+      const favMatch = !q || 'favorites'.includes(q)
+      const listMatches = state.lists.filter((l) => !q || l.name.toLowerCase().includes(q))
+      const favCard = favMatch
+        ? `<button class="seed-card ${c.source === 'liked' ? 'on' : ''}" data-act="setSource" data-id="liked">
+            <span class="cover no-cover">${icon('heart')}</span>
+            <span class="seed-card-meta"><b>Favorites</b><small>${plural(state.stats.likes, 'track')}</small></span>
+            ${c.source === 'liked' ? `<span class="seed-check">${icon('check')}</span>` : ''}
+          </button>`
+        : ''
+      const plCards = listMatches
+        .map(
+          (l) => `<button class="seed-card ${c.source === 'list' && c.seed == l.id ? 'on' : ''}" data-act="fromlist" data-id="${l.id}">
+            <span class="cover no-cover">${icon('list-music')}</span>
+            <span class="seed-card-meta"><b>${e(l.name)}</b><small>${plural(l.n, 'track')}</small></span>
+            ${c.source === 'list' && c.seed == l.id ? `<span class="seed-check">${icon('check')}</span>` : ''}
+          </button>`,
+        )
+        .join('')
+      box.innerHTML =
+        favCard + plCards ||
+        `<div class="empty-clean" style="grid-column:1/-1;padding:16px 4px"><p>No matching playlists.</p>${btn('newlist', 'plus', 'Create playlist', 'btn')}</div>`
+    }
+    $('#choose').oninput = draw
+    draw()
     return
   }
-  if (['artist', 'track'].includes(src) && !seed) {
-    modal('Choose seed', '<input id="choose" type="search" placeholder="Track or artist"><div class="choice-list" id="choices"></div>')
+
+  if (['album', 'artist', 'track'].includes(src) && !seed) {
+    const titles = { album: 'Choose album', artist: 'Choose artist', track: 'Choose track' }
+    const placeholders = { album: 'Search albums or artists…', artist: 'Search artists…', track: 'Search tracks…' }
+    sheet.classList.add('picker-modal')
+    modal(
+      titles[src],
+      `<label class="seed-search">${icon('search')}<input id="choose" type="search" placeholder="${placeholders[src]}"></label>
+      <div class="${src === 'album' ? 'seed-grid' : 'seed-list'}" id="choices"></div>`,
+    )
     async function search() {
-      const { rows: r } = await api('tracks?q=' + encodeURIComponent($('#choose').value))
+      const box = $('#choices')
+      if (!box) return
+      const q = $('#choose')?.value || ''
+      if (src === 'album') {
+        const { rows: r } = await api('albums?' + new URLSearchParams({ q, limit: 60 }))
+        if (!$('#choices')) return
+        box.innerHTML = r.length
+          ? r
+              .map((a) => {
+                const val = a.artist + '\n' + a.name
+                const active = c.source === 'album' && c.seed === val
+                return `<button class="seed-card ${active ? 'on' : ''}" data-act="fromalbum" data-id="${e(val)}">
+                  <span class="cover ${a.cover ? '' : 'no-cover'}" style="${coverStyle(a.cover)}">${a.cover ? '' : icon('disc-3')}</span>
+                  <span class="seed-card-meta"><b>${e(a.name)}</b><small>${e(a.artist)}${a.year ? ' · ' + a.year : ''} · ${a.count}</small></span>
+                  ${active ? `<span class="seed-check">${icon('check')}</span>` : ''}
+                </button>`
+              })
+              .join('')
+          : '<div class="empty-clean" style="grid-column:1/-1;padding:16px 4px"><p>No albums found.</p></div>'
+        return
+      }
+      if (src === 'artist') {
+        const { rows: r } = await api('artists?' + new URLSearchParams({ q, limit: 60 }))
+        if (!$('#choices')) return
+        box.innerHTML = r.length
+          ? r
+              .map((a) => {
+                const active = c.source === 'artist' && c.seed === a.name
+                return `<button class="seed-row ${active ? 'on' : ''}" data-act="fromartist" data-id="${e(a.name)}">
+                  <span class="cover is-round ${a.cover ? '' : 'no-cover'}" style="${coverStyle(a.cover)}">${a.cover ? '' : icon('mic')}</span>
+                  <span class="seed-row-meta"><b>${e(a.name)}</b><small>${plural(a.count, 'track')}</small></span>
+                  ${active ? `<span class="seed-check">${icon('check')}</span>` : ''}
+                </button>`
+              })
+              .join('')
+          : '<div class="empty-clean" style="padding:16px 4px"><p>No artists found.</p></div>'
+        return
+      }
+      const { rows: r } = await api('tracks?' + new URLSearchParams({ q, limit: 40 }))
       remember(r)
       if (!$('#choices')) return
-      $('#choices').innerHTML = r.length
-        ? (src === 'track'
-            ? r.map((t) => `<button class="choice" data-act="fromtrack" data-id="${t.id}"><span class="choice-left">${icon('music-2')}<span>${e(titleOf(t))}</span></span></button>`)
-            : [...new Set(r.map((t) => t.artist))].map((a) => `<button class="choice" data-act="fromartist" data-id="${e(a)}"><span class="choice-left">${icon('mic')}<span>${e(a)}</span></span></button>`)
-          ).join('')
-        : btn('import', 'plus', 'Add music', 'btn')
+      box.innerHTML = r.length
+        ? r
+            .map((t) => {
+              const active = c.source === 'track' && String(c.seed) === String(t.id)
+              return `<button class="seed-row ${active ? 'on' : ''}" data-act="fromtrack" data-id="${t.id}">
+                <span class="cover ${t.cover ? '' : 'no-cover'}" style="${coverStyle(t.cover)}">${t.cover ? '' : icon('music-2')}</span>
+                <span class="seed-row-meta"><b>${e(t.title)}</b><small>${e(t.artist)}${t.meta?.album ? ' · ' + e(t.meta.album) : ''}</small></span>
+                ${t.meta?.duration ? `<span class="mono faint" style="font-size:11.5px">${fmtTime(t.meta.duration)}</span>` : ''}
+                ${active ? `<span class="seed-check">${icon('check')}</span>` : ''}
+              </button>`
+            })
+            .join('')
+        : '<div class="empty-clean" style="padding:16px 4px"><p>No tracks found.</p></div>'
     }
     $('#choose').oninput = () => {
       clearTimeout(saveDelay)
@@ -2005,10 +2145,12 @@ async function setSource(src, seed = '') {
     await search()
     return
   }
+
   c.source = src
   c.seed = String(seed)
   await save()
   if (waveMode) await refill(true)
+  sheet.classList.remove('picker-modal')
   sheet.close()
   await go(page === 'flow' ? 'flow' : 'listen')
 }
@@ -2293,6 +2435,43 @@ async function addOnlineHit(idx, button) {
   }
 }
 
+async function likeOnlineHit(idx, button) {
+  const song = onlineRows[idx]
+  if (!song) return
+  const wasLiked = Boolean(song.liked)
+  button.disabled = true
+  try {
+    const res = await api('sources/like', { token: song.token, unlike: wasLiked })
+    song.inLibrary = res.id
+    song.liked = !wasLiked
+    if (res.track) {
+      remember([res.track])
+      update(res.track)
+    }
+    button.classList.toggle('liked', song.liked)
+    button.title = song.liked ? 'Remove like' : 'Like'
+    button.setAttribute('aria-label', button.title)
+    const addBtn = $(`[data-act="addOnline"][data-id="${idx}"]`)
+    if (addBtn && !wasLiked) {
+      addBtn.disabled = true
+      addBtn.textContent = res.queued ? 'Queued' : 'Saved'
+    }
+    if (res.queued) sourceTools.watch()
+    await refresh()
+    toast(
+      wasLiked
+        ? 'Removed from favorites'
+        : res.queued
+          ? 'Liked & queued for download'
+          : 'Added to favorites',
+    )
+  } catch (err) {
+    toast(err.message)
+  } finally {
+    button.disabled = false
+  }
+}
+
 function currentDetailPlayContext() {
   if (page === 'album' && activeAlbum) return { type: 'album', name: activeAlbum.name, id: activeAlbum.name }
   if (page === 'artist' && activeArtist) return { type: 'artist', name: activeArtist.name, id: activeArtist.name }
@@ -2378,12 +2557,28 @@ async function doAction(a, id, anchorEl = null) {
     case 'playCollection': {
       const first = entries.find((x) => x.playable || state.canDownload)
       if (!first) return toast('No playable tracks')
+      const newCtx = currentDetailPlayContext()
+      const newKey = sourceKey(newCtx)
+      const rest = entries
+        .filter((x) => x.id !== first.id && (x.playable || state.canDownload))
+        .map((x) => tagSource(x, newCtx))
+      const taken = new Set([first.id, ...rest.map((x) => x.id)])
+      const otherQueue = queue.filter((x) => sourceKey(x.queueSource) !== newKey && !taken.has(x.id))
       stopWave()
       past = []
-      queue = entries.filter((x) => x.id !== first.id && (x.playable || state.canDownload))
-      playContext = currentDetailPlayContext()
-      play(first, true)
+      queue = [...rest, ...otherQueue]
+      playContext = newCtx
+      play(tagSource(first, newCtx), true)
       return
+    }
+    case 'downloadPlaylist': {
+      const { queued } = await api('sources/jobs', { list: Number(id) })
+      if (queued) sourceTools.watch()
+      return toast(
+        queued
+          ? `Queued ${plural(queued, 'track')} for download`
+          : 'All tracks in this playlist are already downloaded',
+      )
     }
     case 'newlist':
       popover.close()
@@ -2435,28 +2630,71 @@ async function doAction(a, id, anchorEl = null) {
       sheet.close()
       if (current?.id === t.id) return pause()
       if (page === 'listen' && queue.some((x) => x.id === t.id)) {
+        const picked = queue.find((x) => x.id === t.id)
         queue = queue.filter((x) => x.id !== t.id)
-      } else {
-        stopWave()
-        const srcList = page === 'search' ? searchRows : entries
-        queue = srcList.filter((x) => (x.playable || state.canDownload) && x.id !== t.id)
-        playContext = currentDetailPlayContext()
+        if (picked?.queueSource) playContext = picked.queueSource
+        return play(picked || t)
       }
-      return play(t)
+      stopWave()
+      const srcList = page === 'search' ? searchRows : entries
+      const newCtx = currentDetailPlayContext()
+      const newKey = sourceKey(newCtx)
+      const clickedIdx = srcList.findIndex((x) => x.id === t.id)
+      const ordered = clickedIdx >= 0 ? [...srcList.slice(clickedIdx + 1), ...srcList.slice(0, clickedIdx)] : srcList
+      const rest = ordered
+        .filter((x) => (x.playable || state.canDownload) && x.id !== t.id)
+        .map((x) => tagSource(x, newCtx))
+      const taken = new Set([t.id, ...rest.map((x) => x.id)])
+      const otherQueue = queue.filter((x) => sourceKey(x.queueSource) !== newKey && !taken.has(x.id))
+      queue = [...rest, ...otherQueue]
+      playContext = newCtx
+      return play(tagSource(t, newCtx))
     }
     case 'playOnline':
       return playOnlineHit(Number(id))
     case 'addOnline':
       return addOnlineHit(Number(id), anchorEl)
-    case 'enqueue':
-      queue.push({ ...t, queuedByUser: true })
+    case 'likeOnline':
+      return likeOnlineHit(Number(id), anchorEl)
+    case 'playNext': {
+      const src = page === 'listen' ? { type: 'manual', name: 'Added to queue', id: null } : currentDetailPlayContext()
+      queue.unshift(tagSource({ ...t, queuedByUser: true }, src))
+      popover.close()
+      sheet.close()
+      if (page === 'listen') renderListen()
+      return toast('Playing next')
+    }
+    case 'enqueue': {
+      const src = page === 'listen' ? { type: 'manual', name: 'Added to queue', id: null } : currentDetailPlayContext()
+      queue.push(tagSource({ ...t, queuedByUser: true }, src))
       popover.close()
       sheet.close()
       if (page === 'listen') renderListen()
       return toast('Added to queue')
+    }
+    case 'shuffleQueue': {
+      if (queue.length < 2) return toast('Nothing to shuffle')
+      const before = queue.map((x) => x.id).join(',')
+      for (let i = queue.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[queue[i], queue[j]] = [queue[j], queue[i]]
+      }
+      if (queue.map((x) => x.id).join(',') === before) {
+        ;[queue[0], queue[1]] = [queue[1], queue[0]]
+      }
+      justShuffled = true
+      clearTimeout(shuffleTimer)
+      shuffleTimer = setTimeout(() => {
+        justShuffled = false
+      }, 900)
+      if (page === 'listen') renderListen()
+      prefetchQueue()
+      return toast(`Shuffled ${plural(queue.length, 'track')}`)
+    }
     case 'scrollCurrent': {
-      const el = $('[data-current="true"]')
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      positionQueueAtCurrent(true)
+      const wrap = $('.queue-wrap')
+      if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'start' })
       return
     }
     case 'clear':
@@ -2489,6 +2727,7 @@ async function doAction(a, id, anchorEl = null) {
       popover.close()
       return setSource(id)
     case 'fromartist':
+    case 'fromalbum':
     case 'fromtrack':
     case 'fromlist':
       popover.close()
@@ -2713,6 +2952,7 @@ document.addEventListener('click', (ev) => {
 })
 
 sheet.addEventListener('close', () => {
+  sheet.classList.remove('picker-modal')
   if (!sheet.open) sheet.querySelector('iframe')?.remove()
 })
 sheet.addEventListener('cancel', (ev) => {

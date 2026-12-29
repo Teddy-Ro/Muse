@@ -696,6 +696,15 @@ def suggest_seeds():
     if source == "artist":
         where = "t.artist=?"
         args = [cfg["seed"]]
+    if source == "album":
+        album_expr = "trim(coalesce(json_extract(t.meta,'$.album'),''))"
+        if "\n" in cfg["seed"]:
+            alb_artist, alb_name = cfg["seed"].split("\n", 1)
+            where = f"t.artist=? and {album_expr}=?"
+            args = [alb_artist.strip(), alb_name.strip()]
+        else:
+            where = f"{album_expr}=?"
+            args = [cfg["seed"].strip()]
     if source == "recent":
         where = "t.last>0"
     if source == "liked":
@@ -710,7 +719,7 @@ def suggest_seeds():
     for row in rows:
         if rules.get(norm(row["artist"])) == "block":
             continue
-        if source != "artist" and any(s["artist"] == row["artist"] for s in seeds):
+        if source not in ("artist", "album") and any(s["artist"] == row["artist"] for s in seeds):
             continue
         seeds.append(dict(row))
         if len(seeds) == 3:

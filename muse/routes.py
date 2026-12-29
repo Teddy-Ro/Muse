@@ -21,14 +21,14 @@ def _search_priority(enabled: list[str]) -> list[str]:
     return preferred or enabled
 
 
-def _lookup_in_library(db, songs: list[dict]) -> dict[str, int]:
+def _lookup_in_library(db, songs: list[dict]) -> dict[str, dict]:
     keys = [norm(s["artist"]) + "\n" + norm(s["title"]) for s in songs if s.get("artist") and s.get("title")]
     if not keys:
         return {}
     unique = list(dict.fromkeys(keys))
     placeholders = ",".join("?" * len(unique))
-    rows = db.execute(f"select id, key from tracks where key in ({placeholders})", unique).fetchall()
-    return {row["key"]: row["id"] for row in rows}
+    rows = db.execute(f"select id, key, liked from tracks where key in ({placeholders})", unique).fetchall()
+    return {row["key"]: {"id": row["id"], "liked": bool(row["liked"])} for row in rows}
 
 
 def _merge_global_results(queue, query: str) -> list[tuple[str, object]]:
@@ -101,7 +101,16 @@ def source_routes(jobs, public, body):
         for (src, hit), song in zip(pairs, song_dicts, strict=False):
             token = selection().dumps([src, query, hit.ref, song])
             key = norm(song["artist"]) + "\n" + norm(song["title"])
-            rows.append(dict(song, source=src, inLibrary=lib_map.get(key), token=token))
+            entry = lib_map.get(key)
+            rows.append(
+                dict(
+                    song,
+                    source=src,
+                    inLibrary=entry["id"] if entry else None,
+                    liked=entry["liked"] if entry else False,
+                    token=token,
+                )
+            )
         return jsonify(rows=rows)
 
     @api.post("/add")
@@ -112,6 +121,18 @@ def source_routes(jobs, public, body):
             raise ValueError("Обнови результаты поиска") from None
         tid, count = jobs().add_selection(source, query, ref, song)
         return jsonify(id=tid, queued=count)
+
+    @api.post("/like")
+    def like_search_hit():
+        data = body()
+        try:
+            source, query, ref, song = selection().loads(str(data["token"]), max_age=1800)
+        except BadSignature:
+            raise ValueError("Обнови результаты поиска") from None
+        queue = jobs()
+        tid, count = queue.like_selection(source, query, ref, song, unlike=bool(data.get("unlike")))
+        row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
+        return jsonify(id=tid, queued=count, track=public(row))
 
     @api.post("/play")
     def play_search_hit():
@@ -144,6 +165,11 @@ def source_routes(jobs, public, body):
                 return jsonify(queued=0)
             if data.get("missing") is True:
                 return jsonify(queued=queue.enqueue(queue.missing()))
+            if data.get("list") is not None:
+                pid = data["list"]
+                if type(pid) is not int or pid <= 0:
+                    raise ValueError("Invalid playlist id")
+                return jsonify(queued=queue.enqueue(queue.missing_in_list(pid)))
             ids = data["ids"]
             if not isinstance(ids, list) or len(ids) > 100 or any(type(i) is not int for i in ids):
                 raise ValueError("Выбери до 100 треков")

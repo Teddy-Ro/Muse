@@ -78,7 +78,7 @@ def config(raw):
             c[k] = str(val)[:500]
         elif val is not None or default is not None:
             c[k] = clamp(val)
-    if c["source"] not in ("all", "liked", "recent", "artist", "track", "list") or c["mode"] not in MODES:
+    if c["source"] not in ("all", "liked", "recent", "artist", "album", "track", "list") or c["mode"] not in MODES:
         raise ValueError("Неизвестный источник или режим")
     if c["start"] > c["end"]:
         raise ValueError("Проверь диапазон лет")
@@ -165,13 +165,21 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
     prefs = Counter()
     src, seed = c["source"], c["seed"]
     match_artist = norm(seed)
+    if "\n" in seed:
+        raw_album_artist, raw_album_name = seed.split("\n", 1)
+        match_album_artist = norm(raw_album_artist)
+        match_album_name = norm(raw_album_name)
+    else:
+        match_album_artist = ""
+        match_album_name = norm(seed)
     match_list = int(seed) if seed.isdecimal() else None
     seedset = set()
     # Only ids, artists and deduplication keys stay resident for the entire catalogue.
-    for i, artist, title, liked, disliked, marked, fraction, last, skipped, plays, origin in db.execute(
-        "select id,artist,title,liked,disliked,known,fraction,last,skipped,plays,origin from tracks"
+    for i, artist, title, liked, disliked, marked, fraction, last, skipped, plays, origin, album in db.execute(
+        "select id,artist,title,liked,disliked,known,fraction,last,skipped,plays,origin,json_extract(meta,'$.album') from tracks"
     ):
         a = norm(artist)
+        alb = norm(album) if album else ""
         key = identity(artist, title, c["splitVersions"]) if c["dedup"] else i
         tracks[i] = a, key
         if (
@@ -213,6 +221,10 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             and match_list in lists.get(i, ())
             or src == "artist"
             and a == match_artist
+            or src == "album"
+            and match_album_name
+            and alb == match_album_name
+            and (not match_album_artist or a == match_album_artist)
         ):
             collection.append((liked, last, i))
             seedset.add(i)

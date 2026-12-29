@@ -420,6 +420,16 @@ class TestApp(unittest.TestCase):
         seeds_liked = self.post("seeds", cfg={"source": "liked"})["seeds"]
         self.assertEqual([s["id"] for s in seeds_liked], [1])
 
+        wave_album_exact = self.rows(source="album", seed="Muse\nOrigin")
+        self.assertTrue({1, 2}.issubset({r["id"] for r in wave_album_exact}))
+        seeds_album_exact = self.post("seeds", cfg={"source": "album", "seed": "Muse\nOrigin"})["seeds"]
+        self.assertEqual({s["id"] for s in seeds_album_exact}, {1, 2})
+        wave_album_name = self.rows(source="album", seed="Origin")
+        self.assertTrue({1, 2}.issubset({r["id"] for r in wave_album_name}))
+        seeds_album_name = self.post("seeds", cfg={"source": "album", "seed": "Origin"})["seeds"]
+        self.assertEqual({s["id"] for s in seeds_album_name}, {1, 2})
+        self.assertEqual(self.post("seeds", cfg={"source": "album", "seed": "Кино\nOrigin"})["seeds"], [])
+
         p1 = self.post("list", name="First List")["pid"]
         p2 = self.post("list", name="Second List")["pid"]
         self.post("list", pid=p1, id=1)

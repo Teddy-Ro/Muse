@@ -764,4 +764,43 @@ class TestStreamingHistoryAndGlobalSearch(unittest.TestCase):
         if st is not None:
             st.wait_done(timeout=5.0)
 
+    def test_online_like_and_unlike(self):
+        self.post("settings", permissions={"soundcloud": True})
+        hit = Hit(
+            Recording("Muse", "New Born", 363, "Origin of Symmetry"),
+            "sc-nb",
+            YtDlpAsset("https://sc/new-born"),
+        )
+        with patch.object(SoundCloud, "search", return_value=[hit]):
+            row = self.post("sources/search", source="all", query="Muse New Born")["rows"][0]
+        self.assertFalse(row["liked"])
+        self.assertIsNone(row["inLibrary"])
+
+        liked_res = self.post("sources/like", token=row["token"])
+        self.assertEqual(liked_res["queued"], 1)
+        self.assertEqual(liked_res["track"]["liked"], 1)
+        self.assertEqual(app.jobs().summary(), {"pending": 1})
+
+        with patch.object(SoundCloud, "search", return_value=[hit]):
+            again = self.post("sources/search", source="all", query="Muse New Born")["rows"][0]
+        self.assertTrue(again["liked"])
+        self.assertEqual(again["inLibrary"], liked_res["id"])
+
+        unliked = self.post("sources/like", token=row["token"], unlike=True)
+        self.assertEqual(unliked["track"]["liked"], 0)
+        self.assertEqual(unliked["queued"], 0)
+
+    def test_download_entire_playlist_without_cap(self):
+        self.post("settings", permissions={"soundcloud": True})
+        lines = [f"Artist{i} - Song{i}" for i in range(110)]
+        pid = self.post("import", text="\n".join(lines), name="Big List")["pid"]
+        self.post("import", text="Other - Outside")
+        self.post("event", id=5, action="dislike")
+        self.client.post("/api/upload", data={"file": (wav(), "Artist1 - Song1.wav")}, headers={"X-Wave": "1"})
+
+        res = self.post("sources/jobs", list=pid)
+        self.assertEqual(res["queued"], 108)
+        self.assertEqual(app.jobs().summary(), {"pending": 108})
+
+
 

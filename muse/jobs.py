@@ -98,6 +98,53 @@ class Jobs:
         )
         return [r["id"] for r in rows if norm(r["artist"]) not in blocked]
 
+    def missing_in_list(self, pid: int) -> list[int]:
+        blocked = {row[0] for row in self.db.execute("select artist from artists where rule='block'")}
+        rows = self.db.execute(
+            """select t.id,t.artist from tracks t
+               join items i on i.tid=t.id
+               where i.pid=? and t.path='' and not t.disliked and not t.reported
+               order by t.liked desc,t.id desc""",
+            (pid,),
+        )
+        return [r["id"] for r in rows if norm(r["artist"]) not in blocked]
+
+    def like_selection(self, source: str, query: str, ref: str, song: dict, *, unlike: bool = False) -> tuple[int, int]:
+        with self.db:
+            self.db.execute("begin immediate")
+            payload = {"artist": song["artist"], "title": song["title"]}
+            if song.get("album"):
+                payload["album"] = song["album"]
+            if song.get("duration"):
+                payload["duration"] = song["duration"]
+            tid = upsert(self.db, payload, "search")
+            if not tid:
+                raise ValueError("Нет исполнителя или названия")
+            if unlike:
+                self.db.execute("update tracks set liked=0 where id=?", (tid,))
+                self.db.execute(
+                    "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
+                    (tid, "unlike", time.time(), None, "{}"),
+                )
+                return tid, 0
+            self.db.execute("update tracks set liked=1,disliked=0,skipped=0 where id=?", (tid,))
+            self.db.execute(
+                "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
+                (tid, "like", time.time(), 1.0, "{}"),
+            )
+            if self.cache is not None:
+                self.cache.promote_liked(tid)
+            dl_source = source if source in DOWNLOAD_PROVIDERS else ""
+            count = self.enqueue(
+                [tid],
+                source=dl_source,
+                query=query if dl_source else "",
+                ref=ref if dl_source else "",
+            )
+        if song.get("cover_url"):
+            _save_cover_bg(self.root, tid, song["cover_url"])
+        return tid, count
+
     def upsert_hit(self, source: str, song: dict) -> int:
         payload = {"artist": song["artist"], "title": song["title"]}
         if song.get("album"):
