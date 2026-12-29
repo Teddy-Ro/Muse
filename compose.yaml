@@ -1,0 +1,16 @@
+services:
+  wave:
+    build: .
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      WAVE_PASSWORD: ${WAVE_PASSWORD:?Set WAVE_PASSWORD in .env}
+      WAVE_CACHE_MB: ${WAVE_CACHE_MB:-5120}
+      WAVE_HTTPS: ${WAVE_HTTPS:-}
+      JAMENDO_CLIENT_ID: ${JAMENDO_CLIENT_ID:-}
+    volumes:
+      - library:/data
+    restart: unless-stopped
+    mem_limit: 1g
+volumes:
+  library:

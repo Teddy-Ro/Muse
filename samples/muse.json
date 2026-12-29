@@ -1,0 +1,113 @@
+[
+  {
+    "artist": "Muse",
+    "title": "Blockades",
+    "album": "Simulation Theory",
+    "mbid": "f5f18adf-86a4-4ced-9d91-a15a98f2de36"
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Machine",
+    "mbid": "67e56f33-5bbb-4cb1-8d73-e8eb23b9fcce",
+    "album": "Origins (international deluxe)",
+    "score": 36
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Cool Out",
+    "mbid": "9c825b7d-138e-4928-b061-ea55db1f9b7b",
+    "album": "Origins (international deluxe)",
+    "score": 33
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Boomerang",
+    "mbid": "9565f6e4-851a-46a1-8411-aa8ecdd08846",
+    "album": "Origins (international deluxe)",
+    "score": 32
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Zero",
+    "mbid": "f141a7af-d8d0-4b85-b112-f397267563f5",
+    "album": "Origins (international deluxe)",
+    "score": 29
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Bullet in a Gun",
+    "mbid": "addfdc0b-3b36-48dc-8711-92f0f6afed75",
+    "album": "Origins (international deluxe)",
+    "score": 28
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Love",
+    "mbid": "c5213fce-009d-49f7-86fe-07267f374caf",
+    "album": "Origins (international deluxe)",
+    "score": 26
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Burn Out",
+    "mbid": "9af29e71-e348-46ec-9390-a47f2fc5242b",
+    "album": "Origins (international deluxe)",
+    "score": 25
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Only",
+    "mbid": "78cafb23-9653-4b92-9243-b96043c64974",
+    "album": "Origins (international deluxe)",
+    "score": 25
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Real Life",
+    "mbid": "57f83895-e579-43f2-8990-3a295dd76106",
+    "album": "Origins (international deluxe)",
+    "score": 23
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "West Coast",
+    "mbid": "2c7b7b44-4591-4e2f-b0d1-9a7ccc9b63b1",
+    "album": "Origins (international deluxe)",
+    "score": 23
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Digital",
+    "mbid": "5d6d204e-98fa-4512-9d0c-c74e6c6c3730",
+    "album": "Origins (international deluxe)",
+    "score": 21
+  },
+  {
+    "artist": "Imagine Dragons",
+    "title": "Stuck",
+    "mbid": "08fbfa4d-51bc-4e5d-91af-7a7a591b8eaf",
+    "album": "Origins (international deluxe)",
+    "score": 21
+  },
+  {
+    "artist": "Foo Fighters",
+    "title": "The Pretender",
+    "mbid": "ffb3f2b6-460d-4334-8221-c4912df88972",
+    "album": "Echoes, Silence, Patience & Grace",
+    "score": 19
+  },
+  {
+    "artist": "The Killers",
+    "title": "Run for Cover",
+    "mbid": "f7679a2c-77b4-439b-9b3d-d5e8c42dc64e",
+    "album": "Wonderful Wonderful",
+    "score": 16
+  },
+  {
+    "artist": "Metric",
+    "title": "Die Happy",
+    "mbid": "1659f4fe-0a99-4ba9-b1f4-899d2cea54ca",
+    "album": "Art of Doubt",
+    "score": 16
+  }
+]
