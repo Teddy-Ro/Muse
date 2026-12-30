@@ -1,0 +1,1765 @@
+<!doctype html>
+<html lang="ru" data-theme="dark" data-color="duotone" data-grid="off">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Muse — винил и Black Hole</title>
+    <style>
+      @font-face {
+        font-family: Manrope;
+        src: url('../../static/manrope-latin-wght-normal.woff2') format('woff2');
+        font-weight: 200 800;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: Manrope;
+        src: url('../../static/manrope-cyrillic-wght-normal.woff2') format('woff2');
+        font-weight: 200 800;
+        font-display: swap;
+        unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      :root {
+        --accent: #e63946;
+        --accent-soft: rgba(230, 57, 70, 0.14);
+        --font-sans: Manrope, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+        --bg: #000000;
+        --header-bg: rgba(9, 9, 9, 0.88);
+        --surface: #0e0e0d;
+        --surface-2: #151514;
+        --stage: #070707;
+        --tile-border: rgba(255, 255, 255, 0.1);
+        --ink: #f4f3ef;
+        --mark-mono: #f4f3ef;
+        --muted: rgba(244, 243, 239, 0.62);
+        --faint: rgba(244, 243, 239, 0.38);
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --grid-line: rgba(244, 243, 239, 0.12);
+        --seg-bg: #121211;
+        --seg-active-bg: #f4f3ef;
+        --seg-active-fg: #0e0e0d;
+        --tab-bar: #0c0c0b;
+        --tab-active: #1a1a18;
+        --rail-bg: #000000;
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--accent);
+        color-scheme: dark;
+      }
+
+      html[data-theme='light'] {
+        --bg: #f4f3ef;
+        --header-bg: rgba(244, 243, 239, 0.9);
+        --surface: #ffffff;
+        --surface-2: #ebeae4;
+        --stage: #f8f7f3;
+        --tile-border: rgba(14, 14, 13, 0.12);
+        --ink: #0e0e0d;
+        --mark-mono: #0e0e0d;
+        --muted: rgba(14, 14, 13, 0.64);
+        --faint: rgba(14, 14, 13, 0.42);
+        --line: rgba(14, 14, 13, 0.1);
+        --line-strong: rgba(14, 14, 13, 0.2);
+        --grid-line: rgba(14, 14, 13, 0.12);
+        --seg-bg: #e7e5de;
+        --seg-active-bg: #0e0e0d;
+        --seg-active-fg: #f4f3ef;
+        --tab-bar: #e3e1da;
+        --tab-active: #ffffff;
+        --rail-bg: #ffffff;
+        color-scheme: light;
+      }
+
+      html[data-color='mono'] {
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--mark-mono);
+      }
+
+      html[data-color='accent'] {
+        --mark-color: var(--accent);
+        --mark-accent-color: var(--accent);
+      }
+
+      html[data-color='duotone'] {
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--accent);
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 500 13.5px/1.45 var(--font-sans);
+        letter-spacing: -0.015em;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        transition:
+          background-color 0.2s ease,
+          color 0.2s ease;
+      }
+
+      .logo-svg {
+        display: block;
+        color: var(--mark-color);
+        flex-shrink: 0;
+      }
+      .logo-svg [data-accent='true'] {
+        color: var(--mark-accent-color);
+        fill: var(--mark-accent-color);
+      }
+      .tile-dark .logo-svg {
+        color: #f4f3ef;
+      }
+      html[data-color='accent'] .tile-dark .logo-svg {
+        color: var(--accent);
+      }
+      html[data-color='accent'] .tile-dark .logo-svg [data-accent='true'],
+      html[data-color='duotone'] .tile-dark .logo-svg [data-accent='true'] {
+        color: var(--accent);
+        fill: var(--accent);
+      }
+      html[data-color='mono'] .tile-dark .logo-svg [data-accent='true'] {
+        color: #f4f3ef;
+        fill: #f4f3ef;
+      }
+      .tile-accent .logo-svg,
+      .tile-accent .logo-svg [data-accent='true'] {
+        color: #f4f3ef;
+        fill: #f4f3ef;
+      }
+      .tile-light .logo-svg {
+        color: #0e0e0d;
+      }
+      html[data-color='accent'] .tile-light .logo-svg,
+      html[data-color='accent'] .tile-light .logo-svg [data-accent='true'],
+      html[data-color='duotone'] .tile-light .logo-svg [data-accent='true'] {
+        color: var(--accent);
+        fill: var(--accent);
+      }
+      html[data-color='mono'] .tile-light .logo-svg [data-accent='true'] {
+        color: #0e0e0d;
+        fill: #0e0e0d;
+      }
+
+      /* Black vinyl disc + red center + white black-hole skirt (03I–03K) */
+      .logo-svg [data-skirt='true'] {
+        fill: #f4f3ef;
+      }
+      .logo-svg [data-vinyl='true'] {
+        fill: #0a0a09;
+      }
+      .logo-svg [data-groove='true'] {
+        stroke: #f4f3ef;
+      }
+      html[data-color='accent'] .logo-svg [data-skirt='true'] {
+        fill: var(--accent);
+      }
+      html[data-color='mono'] .logo-svg [data-skirt='true'] {
+        fill: #f4f3ef;
+      }
+      html[data-theme='light'] .logo-svg [data-skirt='true'] {
+        fill: #252523;
+      }
+      html[data-theme='light'][data-color='accent'] .logo-svg [data-skirt='true'] {
+        fill: var(--accent);
+      }
+      html[data-theme='light'] .logo-svg circle[data-vinyl='true'][r='14.5'],
+      html[data-theme='light'] .logo-svg circle[data-vinyl='true'][r='14'],
+      html[data-theme='light'] .logo-svg circle[data-vinyl='true'][r='14.4'],
+      html[data-theme='light'] .logo-svg [data-vinyl-outer='true'] {
+        stroke: #f4f3ef;
+        stroke-width: 1.5;
+      }
+      .tile-dark .logo-svg [data-skirt='true'] {
+        fill: #f4f3ef;
+      }
+      html[data-color='accent'] .tile-dark .logo-svg [data-skirt='true'] {
+        fill: var(--accent);
+      }
+      .tile-dark .logo-svg circle[data-vinyl='true'] {
+        fill: #0a0a09;
+        stroke: none;
+      }
+      .tile-light .logo-svg [data-skirt='true'] {
+        fill: #252523;
+      }
+      html[data-color='accent'] .tile-light .logo-svg [data-skirt='true'] {
+        fill: var(--accent);
+      }
+      .tile-light .logo-svg circle[data-vinyl='true'][r='14.5'],
+      .tile-light .logo-svg circle[data-vinyl='true'][r='14'],
+      .tile-light .logo-svg circle[data-vinyl='true'][r='14.4'],
+      .tile-light .logo-svg [data-vinyl-outer='true'] {
+        stroke: #f4f3ef;
+        stroke-width: 1.5;
+      }
+      .tile-accent .logo-svg [data-skirt='true'] {
+        fill: #f4f3ef;
+      }
+      .tile-accent .logo-svg [data-vinyl='true'] {
+        fill: #0a0a09;
+        stroke: none;
+      }
+      .tile-accent .logo-svg [data-accent='true'] {
+        fill: #e63946;
+      }
+      html[data-color='mono'] .tile-accent .logo-svg [data-accent='true'] {
+        fill: #f4f3ef;
+      }
+
+      /* Sticky Topbar */
+      header.topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 20px;
+        padding: 12px clamp(16px, 4vw, 48px);
+        background: var(--header-bg);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .brand-title {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+      }
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 4px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+        font: 560 12px/1 var(--font-sans);
+        text-decoration: none;
+        white-space: nowrap;
+        transition:
+          color 0.14s ease,
+          border-color 0.14s ease,
+          background-color 0.14s ease;
+      }
+      .back-link:hover {
+        color: var(--ink);
+        border-color: var(--line-strong);
+        background: var(--surface-2);
+      }
+      .title-stack {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        min-width: 0;
+      }
+      .title-stack strong {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      .title-stack .kicker {
+        font: 500 10.5px/1 var(--font-mono);
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--faint);
+      }
+      .title-stack .kicker::before {
+        content: '';
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--accent);
+        margin-right: 7px;
+        vertical-align: 1px;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .seg {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 5px;
+        background: var(--seg-bg);
+        border: 1px solid var(--line);
+      }
+      .seg button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font: 550 12px/1 var(--font-sans);
+        letter-spacing: -0.01em;
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 3px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition:
+          background-color 0.14s ease,
+          color 0.14s ease;
+        white-space: nowrap;
+      }
+      .seg button:hover {
+        color: var(--ink);
+      }
+      .seg button[aria-pressed='true'] {
+        background: var(--seg-active-bg);
+        color: var(--seg-active-fg);
+        font-weight: 650;
+      }
+      .swatch {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .swatch.mono {
+        background: currentColor;
+        opacity: 0.85;
+      }
+      .swatch.accent {
+        background: var(--accent);
+      }
+      .swatch.duo {
+        background: linear-gradient(90deg, currentColor 50%, var(--accent) 50%);
+      }
+
+      main {
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 28px clamp(16px, 4vw, 48px) 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 34px;
+      }
+
+      .intro {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px 32px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      .intro h1 {
+        margin: 0 0 6px;
+        font-size: clamp(22px, 2.8vw, 30px);
+        font-weight: 680;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+      }
+      .intro p {
+        margin: 0;
+        max-width: 660px;
+        color: var(--muted);
+        font-size: 13.5px;
+        line-height: 1.55;
+      }
+      .palette-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .palette-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .palette-chip i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        border: 1px solid var(--line-strong);
+      }
+
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .section-head h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .section-head span {
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Quick Compare Strips */
+      .quick-groups {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .quick-group-label {
+        font: 500 10.5px/1 var(--font-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin-bottom: 8px;
+      }
+      .quick-strip {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .quick-strip.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .quick-item {
+        appearance: none;
+        width: 100%;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 18px 12px 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        color: var(--ink);
+        cursor: pointer;
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease,
+          transform 0.14s ease;
+      }
+      .quick-item:hover {
+        border-color: var(--line-strong);
+        transform: translateY(-1px);
+      }
+      .quick-item.is-selected {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent-soft);
+      }
+      .quick-label {
+        font-size: 13px;
+        font-weight: 640;
+        letter-spacing: -0.015em;
+      }
+      .quick-meta {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Cards Grid */
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        min-width: 0;
+        transition:
+          border-color 0.18s ease,
+          background-color 0.2s ease;
+      }
+      .card.is-selected {
+        border-color: rgba(230, 57, 70, 0.55);
+      }
+
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .card-kicker {
+        font: 500 10.5px/1 var(--font-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin-bottom: 5px;
+      }
+      .card-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 680;
+        letter-spacing: -0.03em;
+      }
+      .card-file {
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+        padding: 5px 8px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      .card-stage {
+        position: relative;
+        height: 192px;
+        border-radius: 6px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      .grid-box {
+        position: relative;
+        width: 128px;
+        height: 128px;
+        display: grid;
+        place-items: center;
+      }
+      html[data-grid='on'] .grid-box::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border: 1px solid rgba(230, 57, 70, 0.42);
+        background-image:
+          linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+        background-size: 16px 16px;
+        pointer-events: none;
+      }
+      html[data-grid='on'] .grid-box::after {
+        content: '';
+        position: absolute;
+        inset: 16px;
+        border: 1px dashed rgba(230, 57, 70, 0.35);
+        pointer-events: none;
+      }
+      .stage-tag {
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .stage-app-preview {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .app-tile {
+        display: grid;
+        place-items: center;
+        border-radius: 25%;
+        border: 1px solid var(--tile-border);
+      }
+      .app-tile.sm {
+        width: 34px;
+        height: 34px;
+      }
+      .app-tile.lg {
+        width: 64px;
+        height: 64px;
+      }
+      .tile-dark {
+        background: #0a0a09;
+        border-color: rgba(255, 255, 255, 0.14);
+      }
+      .tile-light {
+        background: #f4f3ef;
+        border-color: rgba(14, 14, 13, 0.14);
+      }
+      .tile-accent {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .card-desc {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+
+      .size-block {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mini-label {
+        font: 500 10px/1 var(--font-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+      }
+      .size-ladder {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 12px 14px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      .size-step {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+      }
+      .size-step span {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Lockups matching user's choice: icon + Muse in header/sidebar, icon-only on cover fallback */
+      .lockups {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .lockup-cell {
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 12px 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 82px;
+        min-width: 0;
+      }
+      .lockup-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--ink);
+      }
+      .wordmark {
+        font-family: var(--font-sans);
+        color: var(--ink);
+        line-height: 1;
+        user-select: none;
+      }
+      .wordmark.wm-rail {
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+      }
+      .wordmark.wm-mobile {
+        font-size: 16.5px;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+      }
+      .fallback-square {
+        width: 44px;
+        height: 44px;
+        border-radius: 4px;
+        background: var(--surface-2);
+        border: 1px solid var(--line-strong);
+        display: grid;
+        place-items: center;
+      }
+      .lockup-meta {
+        font: 500 9.5px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      .card-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 31px;
+        padding: 0 12px;
+        border-radius: 4px;
+        border: 1px solid var(--line-strong);
+        background: transparent;
+        color: var(--ink);
+        font: 560 12px/1 var(--font-sans);
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          background-color 0.14s ease,
+          border-color 0.14s ease,
+          color 0.14s ease;
+      }
+      .btn:hover {
+        border-color: var(--ink);
+        background: var(--surface-2);
+      }
+      .btn.is-active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .btn-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* In-Context Muse UI Showcase */
+      .context-panel {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .context-grid {
+        display: grid;
+        grid-template-columns: 248px 1fr 1fr;
+        gap: 14px;
+        align-items: stretch;
+      }
+      .ctx-box {
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      /* Desktop Sidebar */
+      .mock-rail {
+        background: var(--rail-bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mock-rail-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 6px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .mock-nav-row {
+        height: 30px;
+        border-radius: 4px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 12.5px;
+        color: var(--muted);
+        position: relative;
+      }
+      .mock-nav-row.on {
+        background: var(--surface-2);
+        color: var(--ink);
+        font-weight: 620;
+      }
+      .mock-nav-row.on::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        background: var(--accent);
+      }
+      .mock-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--faint);
+      }
+      .mock-nav-row.on .mock-dot {
+        background: var(--accent);
+      }
+
+      /* Mobile Header + Cover Fallbacks */
+      .mock-mobile-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 14px;
+        border-radius: 6px;
+        background: var(--rail-bg);
+        border: 1px solid var(--line);
+      }
+      .mock-mobile-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .mock-circle {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 1px solid var(--line-strong);
+        display: grid;
+        place-items: center;
+        color: var(--faint);
+        font-size: 11px;
+      }
+      .fallback-row {
+        display: flex;
+        align-items: flex-end;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .fallback-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .fallback-hero {
+        width: 112px;
+        height: 112px;
+        border-radius: 4px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+      }
+      .fallback-ed {
+        width: 68px;
+        height: 68px;
+        border-radius: 4px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+      }
+      .fallback-card small {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Browser Tab + App Icons */
+      .browser-bar {
+        background: var(--tab-bar);
+        border: 1px solid var(--line);
+        border-radius: 6px 6px 0 0;
+        padding: 8px 10px 0;
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      .browser-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 14px 7px 10px;
+        border-radius: 6px 6px 0 0;
+        background: var(--tab-active);
+        border: 1px solid var(--line);
+        border-bottom-color: var(--tab-active);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ink);
+        min-width: 132px;
+      }
+      .browser-tab.inactive {
+        background: transparent;
+        border-color: transparent;
+        color: var(--faint);
+        min-width: auto;
+        padding-bottom: 8px;
+      }
+      .browser-address {
+        background: var(--tab-active);
+        border: 1px solid var(--line);
+        border-top: 0;
+        border-radius: 0 0 6px 6px;
+        padding: 7px 12px;
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .tile-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+      }
+      .tile-caption {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      .tile-caption small {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .old-compare {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .old-compare img {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        border: 1px solid var(--line-strong);
+        display: block;
+      }
+
+      footer.page-foot {
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+        font: 500 11px/1.4 var(--font-mono);
+        color: var(--faint);
+      }
+
+      @media (max-width: 1120px) {
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        .context-grid {
+          grid-template-columns: 1fr;
+        }
+        .quick-strip,
+        .quick-strip.cols-3 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 640px) {
+        .lockups {
+          grid-template-columns: 1fr;
+        }
+        .size-ladder {
+          justify-content: flex-start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-title">
+        <a class="back-link" href="index.html">← Все 6 концепций</a>
+        <div class="title-stack">
+          <span class="kicker">Muse · Vinyl × Black Hole</span>
+          <strong>15 вариаций винила</strong>
+        </div>
+      </div>
+      <div class="controls" role="toolbar" aria-label="Параметры превью">
+        <div class="seg" role="group" aria-label="Фон">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">Тёмный</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Светлый</button>
+        </div>
+        <div class="seg" role="group" aria-label="Цвет знака">
+          <button type="button" data-color-btn="duotone" aria-pressed="true">
+            <span class="swatch duo"></span>Дуотон
+          </button>
+          <button type="button" data-color-btn="mono" aria-pressed="false">
+            <span class="swatch mono"></span>Монохром
+          </button>
+          <button type="button" data-color-btn="accent" aria-pressed="false">
+            <span class="swatch accent"></span>Акцент
+          </button>
+        </div>
+        <div class="seg" role="group" aria-label="Сетка">
+          <button type="button" id="gridToggle" aria-pressed="false">Сетка 64×64</button>
+        </div>
+        <a class="btn" href="concepts.html">AI-концепты (4) →</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <h1>Оболочка по референсу + чёрная пластинка</h1>
+          <p>
+            Три новых варианта (<code>03L</code>–<code>03N</code>): внутренняя круглая чёрная
+            пластинка с красным центром сохранена, а внешняя белая оболочка перестроена точно по
+            силуэту референса — вогнутые верхние «крылья» в острые лучи, ровная нижняя грань и
+            отдельный нижний полумесяц.
+          </p>
+        </div>
+        <div class="palette-chip-row" aria-label="Палитра Muse">
+          <span class="palette-chip"><i style="background: #000000"></i>#000000</span>
+          <span class="palette-chip"><i style="background: #0e0e0d"></i>#0e0e0d</span>
+          <span class="palette-chip"><i style="background: #f4f3ef"></i>#f4f3ef</span>
+          <span class="palette-chip"><i style="background: #e63946; border-color: #e63946"></i>#e63946</span>
+          <span class="palette-chip">Manrope</span>
+        </div>
+      </section>
+
+      <section aria-label="Быстрое сравнение вариаций винила">
+        <div class="section-head">
+          <h2>Сравнение рядом</h2>
+          <span>нажми на вариант, чтобы примерить в сайдбаре и заглушках ↓</span>
+        </div>
+        <div class="quick-groups">
+          <div>
+            <div class="quick-group-label">Оболочка по референсу + чёрная пластинка (3)</div>
+            <div class="quick-strip cols-3" id="quickStripRef"></div>
+          </div>
+          <div>
+            <div class="quick-group-label">Предыдущие вариации винила (12)</div>
+            <div class="quick-strip cols-3" id="quickStripOther"></div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Детальный обзор вариаций">
+        <div class="section-head">
+          <h2>Карточки, размеры и lockup</h2>
+          <span>16 · 24 · 32 · 48 · 64 · 128 px</span>
+        </div>
+        <div class="cards" id="cardsGrid"></div>
+      </section>
+
+      <section class="context-panel" id="contextPanel" aria-label="В контексте интерфейса Muse">
+        <div class="section-head" style="margin-bottom: 0">
+          <h2>В контексте интерфейса · <span id="ctxName" style="color: var(--ink)"></span></h2>
+          <span>иконка + «Muse» в шапке · только знак на заглушках обложек</span>
+        </div>
+        <div class="context-grid">
+          <div class="mock-rail" aria-label="Макет боковой панели Muse">
+            <div class="mock-rail-head">
+              <span id="ctxRailMark"></span>
+              <span class="wordmark wm-rail">Muse</span>
+            </div>
+            <div class="mock-nav-row on"><span class="mock-dot"></span>Listen</div>
+            <div class="mock-nav-row"><span class="mock-dot"></span>Flow</div>
+            <div class="mock-nav-row"><span class="mock-dot"></span>Library</div>
+            <div class="mock-nav-row"><span class="mock-dot"></span>History</div>
+          </div>
+
+          <div class="ctx-box">
+            <div>
+              <div class="mini-label" style="margin-bottom: 10px">Мобильная шапка · иконка + Muse</div>
+              <div class="mock-mobile-bar">
+                <div class="lockup-row">
+                  <span id="ctxMobileMark"></span>
+                  <span class="wordmark wm-mobile">Muse</span>
+                </div>
+                <div class="mock-mobile-actions">
+                  <span class="mock-circle">⌕</span>
+                  <span class="mock-circle">≡</span>
+                </div>
+              </div>
+            </div>
+            <div>
+              <div class="mini-label" style="margin-bottom: 10px">Заглушки обложек · только знак</div>
+              <div class="fallback-row">
+                <div class="fallback-card">
+                  <div class="fallback-hero" id="ctxHeroFallback"></div>
+                  <small>hero-fallback</small>
+                </div>
+                <div class="fallback-card">
+                  <div class="fallback-ed" id="ctxEdFallback"></div>
+                  <small>editorial-cover</small>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ctx-box">
+            <div>
+              <div class="mini-label" style="margin-bottom: 10px">Вкладка браузера · 16px favicon</div>
+              <div class="browser-bar">
+                <div class="browser-tab">
+                  <span id="ctxFavicon"></span>
+                  <span>Muse</span>
+                </div>
+                <div class="browser-tab inactive">Новая вкладка</div>
+              </div>
+              <div class="browser-address">muse.local/listen</div>
+            </div>
+            <div>
+              <div class="mini-label" style="margin-bottom: 10px">Иконка приложения · 64×64</div>
+              <div class="tile-row">
+                <div class="tile-caption">
+                  <div class="app-tile lg tile-dark" id="ctxTileDark"></div>
+                  <small>#0a0a09</small>
+                </div>
+                <div class="tile-caption">
+                  <div class="app-tile lg tile-light" id="ctxTileLight"></div>
+                  <small>#f4f3ef</small>
+                </div>
+                <div class="tile-caption">
+                  <div class="app-tile lg tile-accent" id="ctxTileAccent"></div>
+                  <small>#e63946</small>
+                </div>
+              </div>
+            </div>
+            <div class="old-compare">
+              <img src="../../static/mark.svg" alt="Текущий каллиграфический знак F" />
+              <span>Текущий <code>static/mark.svg</code> (старая «F»)</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="page-foot">
+        <span>design/logos/vinyl.html · локальное превью без внешних зависимостей</span>
+        <span>файлы: 03-vinyl-stylus.svg, 03a–03n</span>
+      </footer>
+    </main>
+
+    <script>
+      const VINYL_LOGOS = [
+        {
+          id: '03L',
+          group: 'ref',
+          file: '03l-bh-ref-flat.svg',
+          title: 'Горизонтальный референс',
+          category: '0° · Оболочка + луч',
+          desc: 'Точная горизонтальная анатомия референса: вогнутые верхние крылья, ровная линия основания, отдельный нижний полумесяц и тонкий луч аккреционного диска поверх нижней части чёрной пластинки (красный центр остаётся целым).',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Horizontal Black Hole Shell">
+  <defs>
+    <mask id="muse-ref-flat-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="0" y="0" width="64" height="42.4" fill="#000000"/>
+      <circle cx="32" cy="32" r="13.4" fill="#000000"/>
+    </mask>
+  </defs>
+  <path data-skirt="true" fill="#f4f3ef" d="M1.5 39.2Q10.86 39.2 15.65 26.05A17.4 17.4 0 0 1 48.35 26.05Q53.14 39.2 62.5 39.2Z"/>
+  <circle data-skirt="true" cx="32" cy="32" r="17" fill="#f4f3ef" mask="url(#muse-ref-flat-under)"/>
+  <circle data-vinyl="true" data-vinyl-outer="true" cx="32" cy="32" r="13.4" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M23.7 27.2A9.6 9.6 0 0 1 30.3 22.5"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M36.1 23.3A9.6 9.6 0 0 1 40.7 27.9"/>
+  <path data-skirt="true" fill="#f4f3ef" d="M1.5 39.2Q32 37.6 62.5 39.2Q32 41 1.5 39.2Z"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.4" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="1.8" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03M',
+          group: 'ref',
+          file: '03m-bh-ref-tilt.svg',
+          title: 'Референс с наклоном',
+          category: '−15° · Динамика',
+          desc: 'Та же оболочка с вогнутыми крыльями, нижним полумесяцем и передним лучом, слегка наклонённая на −15° — как на загруженной иллюстрации. Внутри ровная чёрная пластинка с красным центром.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Tilted Black Hole Shell">
+  <defs>
+    <mask id="muse-ref-tilt-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <g transform="rotate(-15 32 32)">
+        <rect x="0" y="0" width="64" height="42.4" fill="#000000"/>
+        <circle cx="32" cy="32" r="13.4" fill="#000000"/>
+      </g>
+    </mask>
+  </defs>
+  <g transform="rotate(-15 32 32)">
+    <path data-skirt="true" fill="#f4f3ef" d="M2.5 39.2Q10.86 39.2 15.65 26.05A17.4 17.4 0 0 1 48.35 26.05Q53.14 39.2 61.5 39.2Z"/>
+  </g>
+  <circle data-skirt="true" cx="32" cy="32" r="17" fill="#f4f3ef" mask="url(#muse-ref-tilt-under)"/>
+  <circle data-vinyl="true" data-vinyl-outer="true" cx="32" cy="32" r="13.4" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M23.7 27.2A9.6 9.6 0 0 1 30.3 22.5"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M36.1 23.3A9.6 9.6 0 0 1 40.7 27.9"/>
+  <g transform="rotate(-15 32 32)">
+    <path data-skirt="true" fill="#f4f3ef" d="M2.5 39.2Q32 37.6 61.5 39.2Q32 41 2.5 39.2Z"/>
+  </g>
+  <circle data-accent="true" cx="32" cy="32" r="5.4" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="1.8" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03N',
+          group: 'ref',
+          file: '03n-bh-ref-open.svg',
+          title: 'Целая пластинка',
+          category: '0° · Без перекрытия',
+          desc: 'Горизонтальная оболочка с характерным отделённым нижним полумесяцем, но без передней полосы — чёрная пластинка и обе дуги-блика полностью открыты.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Open Black Vinyl with Black Hole Shell">
+  <defs>
+    <mask id="muse-ref-open-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="0" y="0" width="64" height="41.8" fill="#000000"/>
+      <circle cx="32" cy="32" r="13.6" fill="#000000"/>
+    </mask>
+  </defs>
+  <path data-skirt="true" fill="#f4f3ef" d="M1.5 39.2Q10.86 39.2 15.65 26.05A17.4 17.4 0 0 1 48.35 26.05Q53.14 39.2 62.5 39.2Z"/>
+  <circle data-skirt="true" cx="32" cy="32" r="17" fill="#f4f3ef" mask="url(#muse-ref-open-under)"/>
+  <circle data-vinyl="true" data-vinyl-outer="true" cx="32" cy="32" r="13.6" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M23.9 26.4A9.8 9.8 0 0 1 31.1 22.2"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M40.1 37.6A9.8 9.8 0 0 1 32.9 41.8"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.5" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="1.8" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03I',
+          group: 'other',
+          file: '03i-bh-vinyl-sym.svg',
+          title: 'Симметрия',
+          category: 'Чёрная пластинка · Юбка',
+          desc: 'Симметричная горизонтальная белая юбка чёрной дыры с точными G1-касательными переходами, идеально круглая чёрная пластинка с лёгким бликом дорожек и красным центром.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Symmetrical Black Hole Skirt">
+  <path data-skirt="true" fill="#f4f3ef" d="M2 32Q7.64 32 16.87 20.18A19.2 19.2 0 0 1 47.13 20.18Q56.36 32 62 32Q56.36 32 47.13 43.82A19.2 19.2 0 0 1 16.87 43.82Q7.64 32 2 32Z"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="14.5" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M23.3 25.9A10.6 10.6 0 0 1 31.1 21.4"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M40.7 38.1A10.6 10.6 0 0 1 32.9 42.6"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.8" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="2" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03J',
+          group: 'other',
+          file: '03j-bh-vinyl-garg.svg',
+          title: 'Купол референса',
+          category: 'Чёрная пластинка · Юбка',
+          desc: 'Асимметричная белая юбка Гаргантюа по референсу: высокий верхний купол и более плотная нижняя кайма вокруг круглой чёрной пластинки с красным лейблом.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Gargantua Dome Skirt">
+  <path data-skirt="true" fill="#f4f3ef" d="M2 33.5Q5.24 33.5 16.3 20.32A20.5 20.5 0 0 1 47.7 20.32Q58.76 33.5 62 33.5Q50.36 33.5 46.83 40.73A16.5 16.5 0 0 1 17.17 40.73Q13.64 33.5 2 33.5Z"/>
+  <circle data-vinyl="true" cx="32" cy="33.5" r="14" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M23.6 27.6A10.2 10.2 0 0 1 31.1 23.3"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M40.4 39.4A10.2 10.2 0 0 1 32.9 43.7"/>
+  <circle data-accent="true" cx="32" cy="33.5" r="5.8" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="33.5" r="1.9" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03K',
+          group: 'other',
+          file: '03k-bh-vinyl-beam.svg',
+          title: 'Луч горизонта',
+          category: 'Чёрная пластинка · Луч',
+          desc: 'Симметричная белая юбка чёрной дыры, чёрная пластинка и тонкий горизонтальный луч, проходящий по краям диска, но уступающий место целому красному центру.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Black Hole Skirt and Horizon Beam">
+  <path data-skirt="true" fill="#f4f3ef" d="M2 32Q8.76 32 16.79 20.95A18.8 18.8 0 0 1 47.21 20.95Q55.24 32 62 32Q55.24 32 47.21 43.05A18.8 18.8 0 0 1 16.79 43.05Q8.76 32 2 32Z"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="14.4" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M23.3 25.9A10.6 10.6 0 0 1 31.1 21.4"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M40.7 38.1A10.6 10.6 0 0 1 32.9 42.6"/>
+  <path data-skirt="true" fill="#f4f3ef" d="M2 32Q32 29.6 62 32Q32 34.4 2 32Z"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="7.2" fill="#0a0a09"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.8" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="1.9" fill="#0a0a09"/>
+</svg>`,
+        },
+        {
+          id: '03E',
+          group: 'other',
+          file: '03e-vinyl-gargantua.svg',
+          title: 'Гаргантюа',
+          category: 'Горизонтальный · Референс',
+          desc: 'Прямая горизонтальная трактовка референса: плавный купол линзирования с острыми боковыми краями, горизонтальное лезвие аккреционного диска, вырезанная дорожка винила и асимметричная красная нижняя дуга.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Horizontal Gargantua Vinyl">
+  <defs>
+    <mask id="muse-garg-body" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M21 32.8A11 11 0 0 1 43 32.8Z" fill="#000000"/>
+      <path d="M18.8 25.9A14.8 14.8 0 0 1 45.2 25.9" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round"/>
+    </mask>
+    <mask id="muse-garg-photon" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="33" r="6.8" fill="#000000"/>
+      <path d="M2 33.4Q32 30.8 62 33.4L62 64L2 64Z" fill="#000000"/>
+    </mask>
+    <mask id="muse-garg-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="33" r="9.2" fill="#000000"/>
+      <path d="M0 0L64 0L64 36.2Q32 39.2 0 36.2Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <path fill="currentColor" mask="url(#muse-garg-body)" d="M2 33.5C12.5 32.5 16.2 28.4 18.6 22.8A15.2 15.2 0 0 1 45.4 22.8C47.8 28.4 51.5 32.5 62 33.5Q32 38.6 2 33.5Z"/>
+  <circle cx="32" cy="33" r="9.5" fill="currentColor" data-accent="true" mask="url(#muse-garg-photon)"/>
+  <circle cx="32" cy="33" r="12.2" fill="currentColor" data-accent="true" mask="url(#muse-garg-under)"/>
+</svg>`,
+        },
+        {
+          id: '03G',
+          group: 'other',
+          file: '03g-vinyl-lensing.svg',
+          title: 'Виниловая линза',
+          category: 'Горизонтальный · Ленты',
+          desc: 'Та же горизонтальная геометрия Гаргантюа, собранная из концентрических текучих дуг-дорожек — перекличка со штрихами референса и канавками виниловой пластинки.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Lensing">
+  <defs>
+    <mask id="muse-lens-photon" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="33.2" r="6.8" fill="#000000"/>
+      <path d="M0 33.6Q32 30.8 64 33.6L64 64L0 64Z" fill="#000000"/>
+    </mask>
+    <mask id="muse-lens-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="33.2" r="9.5" fill="#000000"/>
+      <path d="M0 0L64 0L64 36.2Q32 39.2 0 36.2Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <path fill="currentColor" d="M2 33.5C12 32.4 15.8 28 18.4 22.2A15.4 15.4 0 0 1 45.6 22.2C48.2 28 52 32.4 62 33.5C51 33.4 46.8 29.8 43.8 24.6A12.8 12.8 0 0 0 20.2 24.6C17.2 29.8 13 33.4 2 33.5Z"/>
+  <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M19.8 30.5A12.4 12.4 0 0 1 44.2 30.5"/>
+  <path fill="currentColor" d="M2 33.5Q32 30.8 62 33.5Q32 38.6 2 33.5Z"/>
+  <circle cx="32" cy="33.2" r="9.6" fill="currentColor" data-accent="true" mask="url(#muse-lens-photon)"/>
+  <circle cx="32" cy="33.2" r="12.2" fill="currentColor" data-accent="true" mask="url(#muse-lens-under)"/>
+</svg>`,
+        },
+        {
+          id: '03H',
+          group: 'other',
+          file: '03h-vinyl-eclipse.svg',
+          title: 'Эклипс-винил',
+          category: 'Горизонтальный · Диск',
+          desc: 'Строго горизонтальное лезвие аккреционного диска разрезает фронтальную виниловую пластинку с парными дорожками и красным фотонным кольцом вокруг чёрного центра.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Eclipse">
+  <defs>
+    <mask id="muse-ecl-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M18.6 23.6A15.8 15.8 0 0 1 45.4 23.6" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M44.5 41.7A15.8 15.8 0 0 1 19.5 41.7" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="11.8" fill="#000000"/>
+      <path d="M2 32Q32 25.5 62 32Q32 38.5 2 32Z" fill="#000000"/>
+    </mask>
+    <mask id="muse-ecl-ring" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="6.2" fill="#000000"/>
+      <path d="M2 32Q32 25.5 62 32Q32 38.5 2 32Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="32" cy="32" r="20.5" fill="currentColor" mask="url(#muse-ecl-disc)"/>
+  <circle cx="32" cy="32" r="9.8" fill="currentColor" data-accent="true" mask="url(#muse-ecl-ring)"/>
+  <path d="M3 32Q32 27.6 61 32Q32 36.4 3 32Z" fill="currentColor"/>
+</svg>`,
+        },
+        {
+          id: '03D',
+          group: 'other',
+          file: '03d-vinyl-singularity.svg',
+          title: 'Сингулярность',
+          category: 'Black Hole × Винил',
+          desc: 'Вид сверху на пластинку, затягиваемую в горизонт событий: смещённый центр создаёт асимметрию (эффект Доплера) на красном фотонном кольце, а ступенчатые дорожки закручиваются воронкой.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Singularity">
+  <defs>
+    <mask id="muse-sing-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M13.1 26.9A19.6 19.6 0 0 1 43.2 15.9" fill="none" stroke="#000000" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M48.5 37.4A17.4 17.4 0 0 1 21.3 45.7" fill="none" stroke="#000000" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="14.2" fill="#000000"/>
+    </mask>
+    <mask id="muse-sing-ring" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="31.2" cy="32.7" r="7" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="32" cy="32" r="24.2" fill="currentColor" mask="url(#muse-sing-disc)"/>
+  <circle cx="32" cy="32" r="11.8" fill="currentColor" data-accent="true" mask="url(#muse-sing-ring)"/>
+</svg>`,
+        },
+        {
+          id: '03F',
+          group: 'other',
+          file: '03f-vinyl-horizon.svg',
+          title: 'Горизонт и игла',
+          category: 'Black Hole × Винил',
+          desc: 'Знакомый силуэт вертушки с диагональным тонармом, но центр превращён в глубокий горизонт событий, обрамлённый асимметричным красным фотонным кольцом и вихревыми дорожками.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Event Horizon Turntable">
+  <defs>
+    <mask id="muse-hor-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M20.1 50.3A17.4 17.4 0 0 1 13.3 24.5" fill="none" stroke="#000000" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M20.6 21.6A14.6 14.6 0 0 1 33 21" fill="none" stroke="#000000" stroke-width="2.3" stroke-linecap="round"/>
+      <circle cx="27.5" cy="34.5" r="12.6" fill="#000000"/>
+      <path d="M52.5 13L42.8 30.8L38.8 33.4" fill="none" stroke="#000000" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <mask id="muse-hor-ring" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="26.9" cy="35" r="6" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="27.5" cy="34.5" r="22" fill="currentColor" mask="url(#muse-hor-disc)"/>
+  <circle cx="27.5" cy="34.5" r="10.4" fill="currentColor" data-accent="true" mask="url(#muse-hor-ring)"/>
+  <circle cx="52.5" cy="13" r="4.6" fill="currentColor"/>
+  <path d="M52.5 13L42.8 30.8L38.8 33.4" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+        },
+        {
+          id: '03',
+          group: 'base',
+          file: '03-vinyl-stylus.svg',
+          title: 'Винил и игла',
+          category: 'Базовый вариант',
+          desc: 'Исходный финалист: асимметричный диск с одним бликом на дорожке и прямым диагональным тонармом с вырезом-ореолом. Самый узнаваемый силуэт вертушки при компактном масштабе.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl and Stylus">
+  <defs>
+    <mask id="muse-vinyl-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M17.6 45.75A14.6 14.6 0 0 1 13.55 33.4" fill="none" stroke="#000000" stroke-width="2.9" stroke-linecap="round"/>
+      <circle cx="28" cy="35.5" r="10.4" fill="#000000"/>
+      <path d="M51 12.5L41.8 30.8L38.2 33" fill="none" stroke="#000000" stroke-width="9.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <mask id="muse-vinyl-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="28" cy="35.5" r="2.3" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="28" cy="35.5" r="21.5" fill="currentColor" mask="url(#muse-vinyl-disc)"/>
+  <circle cx="28" cy="35.5" r="7.5" fill="currentColor" data-accent="true" mask="url(#muse-vinyl-label)"/>
+  <circle cx="51" cy="12.5" r="5" fill="currentColor"/>
+  <path d="M51 12.5L41.8 30.8L38.2 33" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+        },
+        {
+          id: '03A',
+          file: '03a-vinyl-turntable.svg',
+          title: 'Вертушка (SL-1200)',
+          category: 'Аудиофильский тонарм',
+          desc: 'Симметричные блики на дорожках и характерный студийный L-образный тонарм с мягким изгибом, уходящий вдоль правого края к диску. Больше инженерной графики и точности.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Turntable">
+  <defs>
+    <mask id="muse-tt-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M34.4 20.7A14.8 14.8 0 0 1 41.6 30.9" fill="none" stroke="#000000" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M19.6 46.3A14.8 14.8 0 0 1 12.4 36.1" fill="none" stroke="#000000" stroke-width="2.8" stroke-linecap="round"/>
+      <circle cx="27" cy="33.5" r="10.8" fill="#000000"/>
+      <path d="M53.5 14.5V34.2Q53.5 36.8 51.6 38.4L42.5 45.8" fill="none" stroke="#000000" stroke-width="9.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <mask id="muse-tt-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="27" cy="33.5" r="2.5" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="27" cy="33.5" r="21.5" fill="currentColor" mask="url(#muse-tt-disc)"/>
+  <circle cx="27" cy="33.5" r="8.2" fill="currentColor" data-accent="true" mask="url(#muse-tt-label)"/>
+  <circle cx="53.5" cy="14.5" r="4.8" fill="currentColor"/>
+  <path d="M53.5 14.5V34.2Q53.5 36.8 51.6 38.4L42.5 45.8" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+        },
+        {
+          id: '03B',
+          file: '03b-vinyl-sleeve.svg',
+          title: 'Конверт LP',
+          category: 'Альбом и диск',
+          desc: 'Строгий прямоугольный конверт слева и наполовину выдвинутая пластинка с цельным красным лейблом. Прямая отсылка к коллекции альбомов и тактильному выбору релиза.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Sleeve">
+  <defs>
+    <mask id="muse-sleeve-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="0" y="0" width="30.7" height="64" fill="#000000"/>
+      <path d="M47.1 21.2A13.2 13.2 0 0 1 50.3 39.6" fill="none" stroke="#000000" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="39.5" cy="32" r="9.5" fill="#000000"/>
+    </mask>
+    <mask id="muse-sleeve-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="39.5" cy="32" r="2.3" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect x="6" y="12" width="21.5" height="40" rx="3.2" fill="currentColor"/>
+  <circle cx="39.5" cy="32" r="18.5" fill="currentColor" mask="url(#muse-sleeve-disc)"/>
+  <circle cx="39.5" cy="32" r="7.2" fill="currentColor" data-accent="true" mask="url(#muse-sleeve-label)"/>
+</svg>`,
+        },
+        {
+          id: '03C',
+          file: '03c-vinyl-pure.svg',
+          title: 'Чистый диск',
+          category: 'Предельный минимализм',
+          desc: 'Идеально центрированная пластинка без внешних деталей — только парные диагональные блики, широкое кольцо и выразительный красный центр. Максимальная плотность и чистота на 16px.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Pure Vinyl Disc">
+  <defs>
+    <mask id="muse-pure-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M16.8 24.9A16.8 16.8 0 0 1 29.1 15.5" fill="none" stroke="#000000" stroke-width="3" stroke-linecap="round"/>
+      <path d="M47.2 39.1A16.8 16.8 0 0 1 34.9 48.5" fill="none" stroke="#000000" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="11.6" fill="#000000"/>
+    </mask>
+    <mask id="muse-pure-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="2.8" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="32" cy="32" r="24" fill="currentColor" mask="url(#muse-pure-disc)"/>
+  <circle cx="32" cy="32" r="8.8" fill="currentColor" data-accent="true" mask="url(#muse-pure-label)"/>
+</svg>`,
+        },
+      ]
+
+      const SIZES = [16, 24, 32, 48, 64, 128]
+      const MASK_IDS = [
+        'muse-ref-flat-under',
+        'muse-ref-tilt-under',
+        'muse-ref-open-under',
+        'muse-garg-body',
+        'muse-garg-photon',
+        'muse-garg-under',
+        'muse-lens-photon',
+        'muse-lens-under',
+        'muse-ecl-disc',
+        'muse-ecl-ring',
+        'muse-sing-disc',
+        'muse-sing-ring',
+        'muse-hor-disc',
+        'muse-hor-ring',
+        'muse-vinyl-disc',
+        'muse-vinyl-label',
+        'muse-tt-disc',
+        'muse-tt-label',
+        'muse-sleeve-disc',
+        'muse-sleeve-label',
+        'muse-pure-disc',
+        'muse-pure-label',
+      ]
+      let uidCounter = 0
+      let selectedId = '03L'
+
+      function makeSvg(logo, size) {
+        const uid = 'v' + ++uidCounter
+        let markup = logo.svg
+        for (const id of MASK_IDS) {
+          markup = markup.replaceAll(`id="${id}"`, `id="${id}-${uid}"`).replaceAll(`url(#${id})`, `url(#${id}-${uid})`)
+        }
+        return markup.replace('<svg ', `<svg class="logo-svg" width="${size}" height="${size}" `)
+      }
+
+      function renderQuickGroup(elId, items) {
+        document.getElementById(elId).innerHTML = items
+          .map(
+            (l) => `
+          <button type="button" class="quick-item${l.id === selectedId ? ' is-selected' : ''}" data-select="${l.id}">
+            ${makeSvg(l, 52)}
+            <span class="quick-label">${l.title}</span>
+            <span class="quick-meta">${l.id} · ${l.category}</span>
+          </button>`,
+          )
+          .join('')
+      }
+
+      function renderQuickStrip() {
+        renderQuickGroup(
+          'quickStripRef',
+          VINYL_LOGOS.filter((l) => l.group === 'ref'),
+        )
+        renderQuickGroup(
+          'quickStripOther',
+          VINYL_LOGOS.filter((l) => l.group !== 'ref'),
+        )
+      }
+
+      function renderCards() {
+        const el = document.getElementById('cardsGrid')
+        el.innerHTML = VINYL_LOGOS.map((l) => {
+          const ladder = SIZES.map(
+            (s) => `
+              <div class="size-step">
+                ${makeSvg(l, s)}
+                <span>${s}px</span>
+              </div>`,
+          ).join('')
+          return `
+            <article class="card${l.id === selectedId ? ' is-selected' : ''}" id="card-${l.id}" data-card="${l.id}">
+              <div class="card-head">
+                <div>
+                  <div class="card-kicker">${l.id} · ${l.category}</div>
+                  <h3 class="card-title">${l.title}</h3>
+                </div>
+                <span class="card-file">${l.file}</span>
+              </div>
+
+              <div class="card-stage">
+                <div class="grid-box">${makeSvg(l, 128)}</div>
+                <div class="stage-app-preview" title="Превью в иконке приложения">
+                  <div class="app-tile sm tile-dark">${makeSvg(l, 22)}</div>
+                  <div class="app-tile sm tile-accent">${makeSvg(l, 22)}</div>
+                </div>
+                <span class="stage-tag">128px · 64×64</span>
+              </div>
+
+              <p class="card-desc">${l.desc}</p>
+
+              <div class="size-block">
+                <div class="mini-label">Масштабирование · 1:1</div>
+                <div class="size-ladder">${ladder}</div>
+              </div>
+
+              <div class="lockups">
+                <div class="lockup-cell">
+                  <div class="lockup-row">
+                    ${makeSvg(l, 24)}
+                    <span class="wordmark wm-rail">Muse</span>
+                  </div>
+                  <span class="lockup-meta">Сайдбар · 24px</span>
+                </div>
+                <div class="lockup-cell">
+                  <div class="lockup-row">
+                    ${makeSvg(l, 19)}
+                    <span class="wordmark wm-mobile">Muse</span>
+                  </div>
+                  <span class="lockup-meta">Мобильная · 19px</span>
+                </div>
+                <div class="lockup-cell">
+                  <div class="fallback-square">${makeSvg(l, 24)}</div>
+                  <span class="lockup-meta">Заглушка · знак</span>
+                </div>
+              </div>
+
+              <div class="card-actions">
+                <button type="button" class="btn${l.id === selectedId ? ' is-active' : ''}" data-select="${l.id}">
+                  ${l.id === selectedId ? '✓ В контексте' : 'Примерить'}
+                </button>
+                <div class="btn-group">
+                  <button type="button" class="btn" data-copy="${l.id}">Копировать SVG</button>
+                  <a class="btn" href="${l.file}" target="_blank" rel="noopener">Открыть ↗</a>
+                </div>
+              </div>
+            </article>`
+        }).join('')
+      }
+
+      function renderContext() {
+        const l = VINYL_LOGOS.find((item) => item.id === selectedId) || VINYL_LOGOS[0]
+        document.getElementById('ctxName').textContent = `${l.id} ${l.title}`
+        document.getElementById('ctxRailMark').innerHTML = makeSvg(l, 26)
+        document.getElementById('ctxMobileMark').innerHTML = makeSvg(l, 20)
+        document.getElementById('ctxHeroFallback').innerHTML = makeSvg(l, 52)
+        document.getElementById('ctxEdFallback').innerHTML = makeSvg(l, 32)
+        document.getElementById('ctxFavicon').innerHTML = makeSvg(l, 16)
+        document.getElementById('ctxTileDark').innerHTML = makeSvg(l, 42)
+        document.getElementById('ctxTileLight').innerHTML = makeSvg(l, 42)
+        document.getElementById('ctxTileAccent').innerHTML = makeSvg(l, 42)
+      }
+
+      function updateSelection(id) {
+        selectedId = id
+        document.querySelectorAll('.quick-item').forEach((btn) => {
+          btn.classList.toggle('is-selected', btn.dataset.select === id)
+        })
+        document.querySelectorAll('.card').forEach((card) => {
+          const on = card.dataset.card === id
+          card.classList.toggle('is-selected', on)
+          const btn = card.querySelector('[data-select]')
+          if (btn) {
+            btn.classList.toggle('is-active', on)
+            btn.textContent = on ? '✓ В контексте' : 'Примерить'
+          }
+        })
+        renderContext()
+      }
+
+      async function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text)
+          return
+        }
+        const ta = document.createElement('textarea')
+        ta.value = text
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+
+      document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+        btn.onclick = () => {
+          document.documentElement.dataset.theme = btn.dataset.themeBtn
+          document
+            .querySelectorAll('[data-theme-btn]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+        }
+      })
+
+      document.querySelectorAll('[data-color-btn]').forEach((btn) => {
+        btn.onclick = () => {
+          document.documentElement.dataset.color = btn.dataset.colorBtn
+          document
+            .querySelectorAll('[data-color-btn]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+        }
+      })
+
+      const gridToggle = document.getElementById('gridToggle')
+      gridToggle.onclick = () => {
+        const next = document.documentElement.dataset.grid === 'on' ? 'off' : 'on'
+        document.documentElement.dataset.grid = next
+        gridToggle.setAttribute('aria-pressed', String(next === 'on'))
+      }
+
+      document.addEventListener('click', async (e) => {
+        const sel = e.target.closest('[data-select]')
+        if (sel) {
+          updateSelection(sel.dataset.select)
+          if (sel.classList.contains('quick-item')) {
+            document.getElementById('card-' + sel.dataset.select)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'nearest',
+            })
+          }
+          return
+        }
+        const cpy = e.target.closest('[data-copy]')
+        if (cpy) {
+          const logo = VINYL_LOGOS.find((item) => item.id === cpy.dataset.copy)
+          if (!logo) return
+          try {
+            await copyText(logo.svg)
+            const prev = cpy.textContent
+            cpy.textContent = 'Скопировано ✓'
+            cpy.classList.add('is-active')
+            setTimeout(() => {
+              cpy.textContent = prev
+              cpy.classList.remove('is-active')
+            }, 1400)
+          } catch {
+            cpy.textContent = 'Ошибка'
+          }
+        }
+      })
+
+      renderQuickStrip()
+      renderCards()
+      renderContext()
+    </script>
+  </body>
+</html>

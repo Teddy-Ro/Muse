@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Open Black Vinyl with Black Hole Shell">
+  <defs>
+    <mask id="muse-ref-open-under" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="0" y="0" width="64" height="41.8" fill="#000000"/>
+      <circle cx="32" cy="32" r="13.6" fill="#000000"/>
+    </mask>
+  </defs>
+  <path data-skirt="true" fill="#f4f3ef" d="M1.5 39.2Q10.86 39.2 15.65 26.05A17.4 17.4 0 0 1 48.35 26.05Q53.14 39.2 62.5 39.2Z"/>
+  <circle data-skirt="true" cx="32" cy="32" r="17" fill="#f4f3ef" mask="url(#muse-ref-open-under)"/>
+  <circle data-vinyl="true" data-vinyl-outer="true" cx="32" cy="32" r="13.6" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M23.9 26.4A9.8 9.8 0 0 1 31.1 22.2"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" d="M40.1 37.6A9.8 9.8 0 0 1 32.9 41.8"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.5" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="1.8" fill="#0a0a09"/>
+</svg>

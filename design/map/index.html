@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <title>Muse · Карта музыки</title>
+  <link rel="icon" href="mark.svg" />
+  <link rel="stylesheet" href="map.css" />
+  <body>
+    <nav id="rail" aria-label="Muse">
+      <strong
+        ><img src="mark.svg" alt="" />Muse<button id="dismiss" title="Закрыть">
+          <i>x</i>
+        </button></strong
+      >
+      <label id="search"
+        ><i>search</i
+        ><input
+          type="search"
+          placeholder="Поиск"
+          aria-label="Поиск по карте"
+        /><kbd>Ctrl K</kbd></label
+      >
+      <button id="listen"><i>audio-lines</i>Слушать</button>
+      <button id="mapHome" aria-current="page"><i>orbit</i>Карта</button>
+      <button id="library"><i>library</i>Медиатека</button>
+      <button id="past"><i>history</i>История</button>
+      <hr />
+      <div class="tabs">
+        <button id="pinned" class="chosen">Закреплено</button
+        ><button id="recent">Недавние</button>
+      </div>
+      <div id="pins">
+        <button id="favorites"><i>heart</i>Любимые<small></small></button>
+        <button id="upNext"><i>list-music</i>Очередь<small></small></button>
+      </div>
+      <div id="recents" hidden></div>
+      <div class="mini">
+        <button id="expand" title="Развернуть плеер"></button>
+        <button id="miniPlay" title="Пауза"></button>
+      </div>
+    </nav>
+    <button id="veil" hidden aria-label="Закрыть меню"></button>
+    <main>
+      <header>
+        <button id="menu" title="Меню и поиск"><i>menu</i></button>
+        <div class="tabs" id="waves" role="group" aria-label="Режим волны">
+          <button data-wave="mix" title="Знакомые и новые треки">
+            <i>audio-lines</i>Flow
+          </button>
+          <button data-wave="new" title="Новые треки в вашем вкусе">
+            <i>compass</i>Discover
+          </button>
+          <button data-wave="forgotten" title="Давно не слушали">
+            <i>history</i>Forgotten
+          </button>
+          <button data-wave="venture" title="Необычные исполнители и жанры">
+            <i>orbit</i>Explore
+          </button>
+        </div>
+        <button id="shuffle" title="Заменить треки вне маршрута">
+          <i>shuffle</i><span>Обновить карту</span>
+        </button>
+        <button id="filter" title="Фильтры">
+          <i>sliders-horizontal</i><span>Фильтры</span>
+        </button>
+      </header>
+      <div id="world"></div>
+      <div id="empty" hidden>
+        Ничего не найдено<button id="reset">Сбросить фильтры</button>
+      </div>
+      <div id="hint" hidden></div>
+      <div class="tools">
+        <div class="group">
+          <button id="draw"><i>route</i><span>Маршрут</span></button
+          ><button id="undo" title="Убрать последний трек"><i>undo</i></button
+          ><button id="clear" title="Очистить маршрут"><i>trash-2</i></button>
+        </div>
+        <div class="group">
+          <button id="minus" title="Отдалить"><i>minus</i></button
+          ><button id="scale" title="Сбросить масштаб">100%</button
+          ><button id="plus" title="Приблизить"><i>plus</i></button
+          ><button id="focus" title="К текущему треку"><i>scan</i></button>
+        </div>
+      </div>
+      <aside id="filters" hidden>
+        <h3>
+          Фильтры<button id="close" title="Закрыть"><i>x</i></button>
+        </h3>
+
+        <label>Треков одного артиста<b id="amount">Все</b></label>
+        <input id="density" type="range" min="1" max="6" value="6" />
+        <div class="ends">1<span>Все</span></div>
+        <button id="restore">Сбросить</button>
+      </aside>
+      <aside id="collection" hidden></aside>
+      <aside id="queue" hidden></aside>
+      <aside id="more" hidden>
+        <button id="locate"><i>scan</i>Показать на карте</button
+        ><button id="history"><i>history</i>История</button>
+      </aside>
+      <div id="toast" hidden role="status"></div>
+    </main>
+    <footer hidden>
+      <button id="song" title="Найти текущую песню">
+        <img alt="" /><span></span>
+      </button>
+      <div class="controls">
+        <button id="save" title="Скачать трек"><i>circle-plus</i></button>
+        <button id="dislike" title="Не нравится"><i>heart-off</i></button>
+        <button id="prev" title="Назад"><i>skip-back</i></button>
+        <button id="play" title="Пауза"><i>pause</i></button>
+        <button id="next" title="Дальше"><i>skip-forward</i></button>
+        <button id="like" title="Нравится"><i>heart</i></button>
+        <button id="options" title="Ещё"><i>ellipsis</i></button>
+      </div>
+      <div class="timeline">
+        <time></time
+        ><input type="range" id="seek" aria-label="Позиция" /><time></time>
+      </div>
+      <div class="end">
+        <button id="collapse" title="Свернуть плеер">
+          <i>chevron-down</i>
+        </button>
+        <button id="list"><i>list-music</i><span>Очередь</span><b></b></button>
+      </div>
+    </footer>
+    <svg style="position: absolute; width: 0; height: 0">
+      <defs>
+        <symbol id="icon-compass" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+          <path
+            d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"
+          />
+        </symbol>
+        <symbol id="icon-chevron-down" viewBox="0 0 24 24">
+          <path d="m6 9 6 6 6-6" />
+        </symbol>
+        <symbol id="icon-library" viewBox="0 0 24 24">
+          <path d="m16 6 4 14" />
+          <path d="M12 6v14" />
+          <path d="M8 8v12" />
+          <path d="M4 4v16" />
+        </symbol>
+        <symbol id="icon-orbit" viewBox="0 0 24 24">
+          <path d="M20.341 6.484A10 10 0 0 1 10.266 21.85" />
+          <path d="M3.659 17.516A10 10 0 0 1 13.74 2.152" />
+          <circle cx="12" cy="12" r="3" />
+          <circle cx="19" cy="5" r="2" />
+          <circle cx="5" cy="19" r="2" />
+        </symbol>
+        <symbol id="icon-audio-lines" viewBox="0 0 24 24">
+          <path d="M2 10v3" />
+          <path d="M6 6v11" />
+          <path d="M10 3v18" />
+          <path d="M14 8v7" />
+          <path d="M18 5v13" />
+          <path d="M22 10v3" />
+        </symbol>
+        <symbol id="icon-menu" viewBox="0 0 24 24">
+          <path d="M4 5h16" />
+          <path d="M4 12h16" />
+          <path d="M4 19h16" />
+        </symbol>
+        <symbol id="icon-shuffle" viewBox="0 0 24 24">
+          <path d="m18 14 4 4-4 4" />
+          <path d="m18 2 4 4-4 4" />
+          <path
+            d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"
+          />
+          <path d="M2 6h1.972a4 4 0 0 1 3.6 2.2" />
+          <path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45" />
+        </symbol>
+        <symbol id="icon-circle" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+        </symbol>
+
+        <symbol id="icon-search" viewBox="0 0 24 24">
+          <path d="m21 21-4.34-4.34" />
+          <circle cx="11" cy="11" r="8" />
+        </symbol>
+        <symbol id="icon-sliders-horizontal" viewBox="0 0 24 24">
+          <path d="M10 5H3" />
+          <path d="M12 19H3" />
+          <path d="M14 3v4" />
+          <path d="M16 17v4" />
+          <path d="M21 12h-9" />
+          <path d="M21 19h-5" />
+          <path d="M21 5h-7" />
+          <path d="M8 10v4" />
+          <path d="M8 12H3" />
+        </symbol>
+        <symbol id="icon-trash-2" viewBox="0 0 24 24">
+          <path d="M10 11v6" />
+          <path d="M14 11v6" />
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+          <path d="M3 6h18" />
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+        </symbol>
+        <symbol id="icon-minus" viewBox="0 0 24 24">
+          <path d="M5 12h14" />
+        </symbol>
+        <symbol id="icon-plus" viewBox="0 0 24 24">
+          <path d="M5 12h14" />
+          <path d="M12 5v14" />
+        </symbol>
+        <symbol id="icon-scan" viewBox="0 0 24 24">
+          <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+          <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+          <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+        </symbol>
+        <symbol id="icon-x" viewBox="0 0 24 24">
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </symbol>
+
+        <symbol id="icon-history" viewBox="0 0 24 24">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </symbol>
+        <symbol id="icon-circle-plus" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M8 12h8" />
+          <path d="M12 8v8" />
+        </symbol>
+        <symbol id="icon-heart-off" viewBox="0 0 24 24">
+          <path
+            d="M10.5 4.893a5.5 5.5 0 0 1 1.091.931.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 1.872-1.002 3.356-2.187 4.655"
+          />
+          <path
+            d="m16.967 16.967-3.459 3.346a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5a5.5 5.5 0 0 1 2.747-4.761"
+          />
+          <path d="m2 2 20 20" />
+        </symbol>
+        <symbol id="icon-skip-back" viewBox="0 0 24 24">
+          <path
+            d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z"
+          />
+          <path d="M3 20V4" />
+        </symbol>
+        <symbol id="icon-pause" viewBox="0 0 24 24">
+          <rect x="14" y="3" width="5" height="18" rx="1" />
+          <rect x="5" y="3" width="5" height="18" rx="1" />
+        </symbol>
+        <symbol id="icon-play" viewBox="0 0 24 24">
+          <path
+            d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+          />
+        </symbol>
+        <symbol id="icon-skip-forward" viewBox="0 0 24 24">
+          <path d="M21 4v16" />
+          <path
+            d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"
+          />
+        </symbol>
+        <symbol id="icon-heart" viewBox="0 0 24 24">
+          <path
+            d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"
+          />
+        </symbol>
+        <symbol id="icon-ellipsis" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="1" />
+          <circle cx="19" cy="12" r="1" />
+          <circle cx="5" cy="12" r="1" />
+        </symbol>
+
+        <symbol id="icon-list-music" viewBox="0 0 24 24">
+          <path d="M16 5H3" />
+          <path d="M11 12H3" />
+          <path d="M11 19H3" />
+          <path d="M21 16V5" />
+          <circle cx="18" cy="16" r="3" />
+        </symbol>
+        <symbol id="icon-circle-check" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+          <path d="m16 9-5.5 5.5L8 12" />
+        </symbol>
+
+        <symbol id="icon-route" viewBox="0 0 24 24">
+          <circle cx="5" cy="18" r="3" />
+          <circle cx="19" cy="6" r="3" />
+          <path d="M8 18h10a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h10" />
+        </symbol>
+        <symbol id="icon-undo" viewBox="0 0 24 24">
+          <path d="M3 5v7h7M3 12l5-5a8 8 0 1 1 1 12" />
+        </symbol>
+      </defs>
+    </svg>
+    <script src="tracks.js"></script>
+    <script src="map.js"></script>
+  </body>
+</html>

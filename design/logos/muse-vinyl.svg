@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Record">
+  <defs>
+    <mask id="muse-vinyl-hole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="3.1" fill="#000000"/>
+    </mask>
+    <mask id="muse-vinyl-spindle" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="3.1" fill="#000000"/>
+    </mask>
+  </defs>
+  <g mask="url(#muse-vinyl-hole)">
+    <circle data-vinyl="true" cx="32" cy="32" r="25.5" fill="#111110" stroke="#f4f3ef" stroke-width="2.2"/>
+    <circle data-groove-micro="true" cx="32" cy="32" r="21.2" fill="none" stroke="#f4f3ef" stroke-opacity="0.14" stroke-width="1"/>
+    <circle data-groove-micro="true" cx="32" cy="32" r="16.8" fill="none" stroke="#f4f3ef" stroke-opacity="0.14" stroke-width="1"/>
+    <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.6" stroke-width="1.8" stroke-linecap="round" d="M15.95 20.76A19.6 19.6 0 0 1 30.29 12.47"/>
+    <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.6" stroke-width="1.8" stroke-linecap="round" d="M48.05 43.24A19.6 19.6 0 0 1 33.71 51.53"/>
+    <path data-groove-inner="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.34" stroke-width="1.3" stroke-linecap="round" d="M20.85 21.96A15 15 0 0 1 28.37 17.45"/>
+    <path data-groove-inner="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.34" stroke-width="1.3" stroke-linecap="round" d="M43.15 42.04A15 15 0 0 1 35.63 46.55"/>
+  </g>
+  <circle data-accent="true" cx="32" cy="32" r="10.2" fill="#e63946" mask="url(#muse-vinyl-spindle)"/>
+</svg>

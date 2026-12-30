@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Gargantua Dome Skirt">
+  <path data-skirt="true" fill="#f4f3ef" d="M2 33.5Q5.24 33.5 16.3 20.32A20.5 20.5 0 0 1 47.7 20.32Q58.76 33.5 62 33.5Q50.36 33.5 46.83 40.73A16.5 16.5 0 0 1 17.17 40.73Q13.64 33.5 2 33.5Z"/>
+  <circle data-vinyl="true" cx="32" cy="33.5" r="14" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M23.6 27.6A10.2 10.2 0 0 1 31.1 23.3"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M40.4 39.4A10.2 10.2 0 0 1 32.9 43.7"/>
+  <circle data-accent="true" cx="32" cy="33.5" r="5.8" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="33.5" r="1.9" fill="#0a0a09"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Black Vinyl with Symmetrical Black Hole Skirt">
+  <path data-skirt="true" fill="#f4f3ef" d="M2 32Q7.64 32 16.87 20.18A19.2 19.2 0 0 1 47.13 20.18Q56.36 32 62 32Q56.36 32 47.13 43.82A19.2 19.2 0 0 1 16.87 43.82Q7.64 32 2 32Z"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="14.5" fill="#0a0a09"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M23.3 25.9A10.6 10.6 0 0 1 31.1 21.4"/>
+  <path data-groove="true" fill="none" stroke="#f4f3ef" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" d="M40.7 38.1A10.6 10.6 0 0 1 32.9 42.6"/>
+  <circle data-accent="true" cx="32" cy="32" r="5.8" fill="#e63946"/>
+  <circle data-vinyl="true" cx="32" cy="32" r="2" fill="#0a0a09"/>
+</svg>

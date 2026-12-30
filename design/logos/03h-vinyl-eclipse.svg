@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Eclipse">
+  <defs>
+    <mask id="muse-ecl-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M18.6 23.6A15.8 15.8 0 0 1 45.4 23.6" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M44.5 41.7A15.8 15.8 0 0 1 19.5 41.7" fill="none" stroke="#000000" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="11.8" fill="#000000"/>
+      <path d="M2 32Q32 25.5 62 32Q32 38.5 2 32Z" fill="#000000"/>
+    </mask>
+    <mask id="muse-ecl-ring" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="6.2" fill="#000000"/>
+      <path d="M2 32Q32 25.5 62 32Q32 38.5 2 32Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="32" cy="32" r="20.5" fill="currentColor" mask="url(#muse-ecl-disc)"/>
+  <circle cx="32" cy="32" r="9.8" fill="currentColor" data-accent="true" mask="url(#muse-ecl-ring)"/>
+  <path d="M3 32Q32 27.6 61 32Q32 36.4 3 32Z" fill="currentColor"/>
+</svg>

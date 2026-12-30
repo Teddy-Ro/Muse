@@ -1,0 +1,1268 @@
+<!doctype html>
+<html lang="ru" data-theme="dark" data-color="mono" data-grid="off">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Muse — варианты логотипа</title>
+    <style>
+      @font-face {
+        font-family: Manrope;
+        src: url('../../static/manrope-latin-wght-normal.woff2') format('woff2');
+        font-weight: 200 800;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: Manrope;
+        src: url('../../static/manrope-cyrillic-wght-normal.woff2') format('woff2');
+        font-weight: 200 800;
+        font-display: swap;
+        unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      :root {
+        --accent: #e63946;
+        --accent-soft: rgba(230, 57, 70, 0.14);
+        --font-sans: Manrope, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+        /* Dark theme (default — exact Muse palette) */
+        --bg: #000000;
+        --header-bg: rgba(9, 9, 9, 0.88);
+        --surface: #0e0e0d;
+        --surface-2: #151514;
+        --stage: #070707;
+        --tile-bg: #141413;
+        --tile-border: rgba(255, 255, 255, 0.1);
+        --ink: #f4f3ef;
+        --mark-mono: #f4f3ef;
+        --muted: rgba(244, 243, 239, 0.62);
+        --faint: rgba(244, 243, 239, 0.38);
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --grid-line: rgba(244, 243, 239, 0.12);
+        --seg-bg: #121211;
+        --seg-active-bg: #f4f3ef;
+        --seg-active-fg: #0e0e0d;
+        --tab-bar: #0c0c0b;
+        --tab-active: #1a1a18;
+        --rail-bg: #000000;
+        --old-mark-invert: none;
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--mark-mono);
+        color-scheme: dark;
+      }
+
+      html[data-theme='light'] {
+        --bg: #f4f3ef;
+        --header-bg: rgba(244, 243, 239, 0.9);
+        --surface: #ffffff;
+        --surface-2: #ebeae4;
+        --stage: #f8f7f3;
+        --tile-bg: #0e0e0d;
+        --tile-border: rgba(14, 14, 13, 0.12);
+        --ink: #0e0e0d;
+        --mark-mono: #0e0e0d;
+        --muted: rgba(14, 14, 13, 0.64);
+        --faint: rgba(14, 14, 13, 0.42);
+        --line: rgba(14, 14, 13, 0.1);
+        --line-strong: rgba(14, 14, 13, 0.2);
+        --grid-line: rgba(14, 14, 13, 0.12);
+        --seg-bg: #e7e5de;
+        --seg-active-bg: #0e0e0d;
+        --seg-active-fg: #f4f3ef;
+        --tab-bar: #e3e1da;
+        --tab-active: #ffffff;
+        --rail-bg: #ffffff;
+        --old-mark-invert: none;
+        color-scheme: light;
+      }
+
+      html[data-color='mono'] {
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--mark-mono);
+      }
+
+      html[data-color='accent'] {
+        --mark-color: var(--accent);
+        --mark-accent-color: var(--accent);
+      }
+
+      html[data-color='duotone'] {
+        --mark-color: var(--mark-mono);
+        --mark-accent-color: var(--accent);
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 500 13.5px/1.45 var(--font-sans);
+        letter-spacing: -0.015em;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        transition:
+          background-color 0.2s ease,
+          color 0.2s ease;
+      }
+
+      /* Logo SVG color cascade */
+      .logo-svg {
+        display: block;
+        color: var(--mark-color);
+        flex-shrink: 0;
+      }
+      .logo-svg [data-accent='true'] {
+        color: var(--mark-accent-color);
+        fill: var(--mark-accent-color);
+      }
+      .tile-dark .logo-svg {
+        color: #f4f3ef;
+      }
+      html[data-color='accent'] .tile-dark .logo-svg {
+        color: var(--accent);
+      }
+      html[data-color='accent'] .tile-dark .logo-svg [data-accent='true'],
+      html[data-color='duotone'] .tile-dark .logo-svg [data-accent='true'] {
+        color: var(--accent);
+        fill: var(--accent);
+      }
+      html[data-color='mono'] .tile-dark .logo-svg [data-accent='true'] {
+        color: #f4f3ef;
+        fill: #f4f3ef;
+      }
+      .tile-accent .logo-svg {
+        color: #f4f3ef;
+      }
+      .tile-accent .logo-svg [data-accent='true'] {
+        color: #f4f3ef;
+        fill: #f4f3ef;
+      }
+      .tile-light .logo-svg {
+        color: #0e0e0d;
+      }
+      html[data-color='accent'] .tile-light .logo-svg,
+      html[data-color='accent'] .tile-light .logo-svg [data-accent='true'],
+      html[data-color='duotone'] .tile-light .logo-svg [data-accent='true'] {
+        color: var(--accent);
+        fill: var(--accent);
+      }
+      html[data-color='mono'] .tile-light .logo-svg [data-accent='true'] {
+        color: #0e0e0d;
+        fill: #0e0e0d;
+      }
+
+      /* Sticky Top Control Bar */
+      header.topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 20px;
+        padding: 12px clamp(16px, 4vw, 48px);
+        background: var(--header-bg);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .brand-title {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        min-width: 0;
+      }
+      .brand-title strong {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      .brand-title .kicker {
+        font: 500 10.5px/1 var(--font-mono);
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--faint);
+      }
+      .brand-title .kicker::before {
+        content: '';
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--accent);
+        margin-right: 7px;
+        vertical-align: 1px;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .seg {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 5px;
+        background: var(--seg-bg);
+        border: 1px solid var(--line);
+      }
+      .seg button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font: 550 12px/1 var(--font-sans);
+        letter-spacing: -0.01em;
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 3px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition:
+          background-color 0.14s ease,
+          color 0.14s ease;
+        white-space: nowrap;
+      }
+      .seg button:hover {
+        color: var(--ink);
+      }
+      .seg button[aria-pressed='true'] {
+        background: var(--seg-active-bg);
+        color: var(--seg-active-fg);
+        font-weight: 650;
+      }
+      .swatch {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .swatch.mono {
+        background: currentColor;
+        opacity: 0.85;
+      }
+      .swatch.accent {
+        background: var(--accent);
+      }
+      .swatch.duo {
+        background: linear-gradient(90deg, currentColor 50%, var(--accent) 50%);
+      }
+
+      main {
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 28px clamp(16px, 4vw, 48px) 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 36px;
+      }
+
+      /* Overview Strip */
+      .intro {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px 32px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      .intro h1 {
+        margin: 0 0 6px;
+        font-size: clamp(22px, 2.8vw, 30px);
+        font-weight: 680;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+      }
+      .intro p {
+        margin: 0;
+        max-width: 620px;
+        color: var(--muted);
+        font-size: 13.5px;
+        line-height: 1.55;
+      }
+      .palette-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .palette-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .palette-chip i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        border: 1px solid var(--line-strong);
+      }
+
+      /* Section Header */
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .section-head h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .section-head span {
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Quick Compare Lineup */
+      .quick-strip {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .quick-item {
+        appearance: none;
+        width: 100%;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px 10px 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        color: var(--ink);
+        cursor: pointer;
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease,
+          transform 0.14s ease;
+      }
+      .quick-item:hover {
+        border-color: var(--line-strong);
+        transform: translateY(-1px);
+      }
+      .quick-item.is-selected {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent-soft);
+      }
+      .quick-label {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+      }
+      .quick-num {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Main Cards Grid */
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        min-width: 0;
+        transition:
+          border-color 0.18s ease,
+          background-color 0.2s ease;
+      }
+      .card.is-selected {
+        border-color: rgba(230, 57, 70, 0.55);
+      }
+
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .card-kicker {
+        font: 500 10.5px/1 var(--font-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin-bottom: 5px;
+      }
+      .card-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 680;
+        letter-spacing: -0.03em;
+      }
+      .card-file {
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+        padding: 5px 8px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      .card-stage {
+        position: relative;
+        height: 188px;
+        border-radius: 6px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      .grid-box {
+        position: relative;
+        width: 128px;
+        height: 128px;
+        display: grid;
+        place-items: center;
+      }
+      html[data-grid='on'] .grid-box::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border: 1px solid rgba(230, 57, 70, 0.42);
+        background-image:
+          linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+        background-size: 16px 16px;
+        pointer-events: none;
+      }
+      html[data-grid='on'] .grid-box::after {
+        content: '';
+        position: absolute;
+        inset: 16px;
+        border: 1px dashed rgba(230, 57, 70, 0.35);
+        pointer-events: none;
+      }
+      .stage-tag {
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .stage-app-preview {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .app-tile {
+        display: grid;
+        place-items: center;
+        border-radius: 25%;
+        border: 1px solid var(--tile-border);
+      }
+      .app-tile.sm {
+        width: 34px;
+        height: 34px;
+      }
+      .app-tile.lg {
+        width: 64px;
+        height: 64px;
+      }
+      .tile-dark {
+        background: #0a0a09;
+        border-color: rgba(255, 255, 255, 0.14);
+      }
+      .tile-light {
+        background: #f4f3ef;
+        border-color: rgba(14, 14, 13, 0.14);
+      }
+      .tile-accent {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .card-desc {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.55;
+      }
+
+      /* Size Ladder: 16 / 24 / 32 / 48 / 64 / 128 */
+      .size-block {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mini-label {
+        font: 500 10px/1 var(--font-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+      }
+      .size-ladder {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 12px;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      .size-step {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+      }
+      .size-step span {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Lockups */
+      .lockups {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .lockup-cell {
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 12px 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 76px;
+        min-width: 0;
+      }
+      .lockup-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink);
+      }
+      .wordmark {
+        font-family: var(--font-sans);
+        color: var(--ink);
+        line-height: 1;
+        user-select: none;
+      }
+      .wordmark.wm-nav {
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+      }
+      .wordmark.wm-caps {
+        font-size: 12.5px;
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+      }
+      .wordmark.wm-stack {
+        font-size: 13px;
+        font-weight: 660;
+        letter-spacing: -0.025em;
+      }
+      .lockup-stack {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      .lockup-meta {
+        font: 500 9.5px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* Actions */
+      .card-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 31px;
+        padding: 0 12px;
+        border-radius: 4px;
+        border: 1px solid var(--line-strong);
+        background: transparent;
+        color: var(--ink);
+        font: 560 12px/1 var(--font-sans);
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          background-color 0.14s ease,
+          border-color 0.14s ease,
+          color 0.14s ease;
+      }
+      .btn:hover {
+        border-color: var(--ink);
+        background: var(--surface-2);
+      }
+      .btn.is-active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .btn-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* In-Context Muse UI Showcase */
+      .context-panel {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .context-grid {
+        display: grid;
+        grid-template-columns: 260px 1fr 1fr;
+        gap: 14px;
+        align-items: stretch;
+      }
+      .ctx-box {
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      /* Simulated Muse Rail Header */
+      .mock-rail {
+        background: var(--rail-bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .mock-rail-head {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 2px 6px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .mock-nav-row {
+        height: 30px;
+        border-radius: 4px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 12.5px;
+        color: var(--muted);
+        position: relative;
+      }
+      .mock-nav-row.on {
+        background: var(--surface-2);
+        color: var(--ink);
+        font-weight: 620;
+      }
+      .mock-nav-row.on::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        background: var(--accent);
+      }
+      .mock-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--faint);
+      }
+      .mock-nav-row.on .mock-dot {
+        background: var(--accent);
+      }
+
+      /* Browser Favicon Mockup */
+      .browser-bar {
+        background: var(--tab-bar);
+        border: 1px solid var(--line);
+        border-radius: 6px 6px 0 0;
+        padding: 8px 10px 0;
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      .browser-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 14px 7px 10px;
+        border-radius: 6px 6px 0 0;
+        background: var(--tab-active);
+        border: 1px solid var(--line);
+        border-bottom-color: var(--tab-active);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ink);
+        min-width: 132px;
+      }
+      .browser-tab.inactive {
+        background: transparent;
+        border-color: transparent;
+        color: var(--faint);
+        min-width: auto;
+        padding-bottom: 8px;
+      }
+      .browser-address {
+        background: var(--tab-active);
+        border: 1px solid var(--line);
+        border-top: 0;
+        border-radius: 0 0 6px 6px;
+        padding: 7px 12px;
+        font: 500 11px/1 var(--font-mono);
+        color: var(--faint);
+      }
+
+      /* App Icons + Old Mark Compare */
+      .tile-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+      }
+      .tile-caption {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      .tile-caption small {
+        font: 500 10px/1 var(--font-mono);
+        color: var(--faint);
+      }
+      .old-compare {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .old-compare img {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        border: 1px solid var(--line-strong);
+        display: block;
+      }
+
+      footer.page-foot {
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+        font: 500 11px/1.4 var(--font-mono);
+        color: var(--faint);
+      }
+
+      @media (max-width: 1120px) {
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        .context-grid {
+          grid-template-columns: 1fr;
+        }
+        .quick-strip {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 640px) {
+        .lockups {
+          grid-template-columns: 1fr;
+        }
+        .quick-strip {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .size-ladder {
+          justify-content: flex-start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-title">
+        <span class="kicker">Muse · Identity</span>
+        <strong>6 вариантов знака</strong>
+      </div>
+      <div class="controls" role="toolbar" aria-label="Параметры превью">
+        <div class="seg" role="group" aria-label="Фон">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">Тёмный</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Светлый</button>
+        </div>
+        <div class="seg" role="group" aria-label="Цвет знака">
+          <button type="button" data-color-btn="mono" aria-pressed="true">
+            <span class="swatch mono"></span>Монохром
+          </button>
+          <button type="button" data-color-btn="accent" aria-pressed="false">
+            <span class="swatch accent"></span>Акцент
+          </button>
+          <button type="button" data-color-btn="duotone" aria-pressed="false">
+            <span class="swatch duo"></span>Дуотон
+          </button>
+        </div>
+        <div class="seg" role="group" aria-label="Сетка">
+          <button type="button" id="gridToggle" aria-pressed="false">Сетка 64×64</button>
+        </div>
+        <a class="btn" href="vinyl.html">Винил / Black Hole →</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <h1>Новая геометрия для Muse</h1>
+          <p>
+            Шесть самостоятельных векторных концепций на сетке <code>viewBox="0 0 64 64"</code> на
+            замену прежнему каллиграфическому знаку «F». Все варианты проверены по минимальной
+            толщине штриха и зазоров для чёткой читаемости от 16px favicon до 128px иконки.
+          </p>
+        </div>
+        <div class="palette-chip-row" aria-label="Палитра Muse">
+          <span class="palette-chip"><i style="background: #000000"></i>#000000</span>
+          <span class="palette-chip"><i style="background: #0e0e0d"></i>#0e0e0d</span>
+          <span class="palette-chip"><i style="background: #f4f3ef"></i>#f4f3ef</span>
+          <span class="palette-chip"><i style="background: #e63946; border-color: #e63946"></i>#e63946</span>
+          <span class="palette-chip">Manrope</span>
+        </div>
+      </section>
+
+      <section aria-label="Быстрое сравнение">
+        <div class="section-head">
+          <h2>Быстрое сравнение</h2>
+          <span>нажми на вариант, чтобы примерить в шапке плеера ↓</span>
+        </div>
+        <div class="quick-strip" id="quickStrip"></div>
+      </section>
+
+      <section aria-label="Детальный обзор вариантов">
+        <div class="section-head">
+          <h2>Концепции, размеры и lockup</h2>
+          <span>16 · 24 · 32 · 48 · 64 · 128 px</span>
+        </div>
+        <div class="cards" id="cardsGrid"></div>
+      </section>
+
+      <section class="context-panel" id="contextPanel" aria-label="В контексте интерфейса Muse">
+        <div class="section-head" style="margin-bottom: 0">
+          <h2>В контексте интерфейса · <span id="ctxName" style="color: var(--ink)"></span></h2>
+          <span>сайдбар, favicon и иконка приложения</span>
+        </div>
+        <div class="context-grid">
+          <div class="mock-rail" aria-label="Макет боковой панели Muse">
+            <div class="mock-rail-head">
+              <span id="ctxRailMark"></span>
+              <span class="wordmark wm-nav">Muse</span>
+            </div>
+            <div class="mock-nav-row on"><span class="mock-dot"></span>Слушать</div>
+            <div class="mock-nav-row"><span class="mock-dot"></span>Библиотека</div>
+            <div class="mock-nav-row"><span class="mock-dot"></span>Поиск</div>
+          </div>
+
+          <div class="ctx-box">
+            <div>
+              <div class="mini-label" style="margin-bottom: 10px">Вкладка браузера · 16px favicon</div>
+              <div class="browser-bar">
+                <div class="browser-tab">
+                  <span id="ctxFavicon"></span>
+                  <span>Muse</span>
+                </div>
+                <div class="browser-tab inactive">Новая вкладка</div>
+              </div>
+              <div class="browser-address">muse.local/listen</div>
+            </div>
+            <div class="old-compare">
+              <img src="../../static/mark.svg" alt="Текущий каллиграфический знак F" />
+              <span>Текущий знак <code>static/mark.svg</code> (каллиграфическая «F» от старого имени)</span>
+            </div>
+          </div>
+
+          <div class="ctx-box">
+            <div class="mini-label">Иконка приложения · 64×64</div>
+            <div class="tile-row">
+              <div class="tile-caption">
+                <div class="app-tile lg tile-dark" id="ctxTileDark"></div>
+                <small>#0a0a09</small>
+              </div>
+              <div class="tile-caption">
+                <div class="app-tile lg tile-light" id="ctxTileLight"></div>
+                <small>#f4f3ef</small>
+              </div>
+              <div class="tile-caption">
+                <div class="app-tile lg tile-accent" id="ctxTileAccent"></div>
+                <small>#e63946</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="page-foot">
+        <span>design/logos/index.html · локальное превью без внешних зависимостей</span>
+        <span>файлы: 01-monolith-m.svg … 06-fermata.svg</span>
+      </footer>
+    </main>
+
+    <script>
+      const LOGOS = [
+        {
+          id: '01',
+          file: '01-monolith-m.svg',
+          title: 'Монолит M',
+          category: 'Монограмма',
+          desc: 'Строгая архитектурная «M» со сбалансированными стойками и парящей точкой резонанса в выемке — отсылка к живому индикатору воспроизведения и чётким пропорциям интерфейса Muse.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Monolith M">
+  <path fill="currentColor" d="M7 51V15a2.5 2.5 0 0 1 2.5-2.5h5.2a2.5 2.5 0 0 1 2 .98L32 33.6l15.3-20.12a2.5 2.5 0 0 1 2-.98h5.2A2.5 2.5 0 0 1 57 15v36a2.5 2.5 0 0 1-2.5 2.5h-6.2a2.5 2.5 0 0 1-2.5-2.5V31.4L33.9 47.4a2.4 2.4 0 0 1-3.8 0L18.2 31.4V51a2.5 2.5 0 0 1-2.5 2.5H9.5A2.5 2.5 0 0 1 7 51Z"/>
+  <circle fill="currentColor" data-accent="true" cx="32" cy="17.5" r="5.2"/>
+</svg>`,
+        },
+        {
+          id: '02',
+          file: '02-soundwave-m.svg',
+          title: 'Осциллограмма',
+          category: 'Непрерывная волна',
+          desc: 'Цельный синусоидальный росчерк в форме двойного пика «M». Передаёт живое колебание струны и непрерывность потока; одинаково узнаваем как абстрактный звук и как инициал.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Soundwave M">
+  <path fill="none" stroke="currentColor" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round" d="M8 38.5C10.8 22 14.4 15.5 19.6 15.5C25.4 15.5 25.6 48.5 32 48.5C38.4 48.5 38.6 15.5 44.4 15.5C49.6 15.5 53.2 22 56 38.5"/>
+</svg>`,
+        },
+        {
+          id: '03',
+          file: '03-vinyl-stylus.svg',
+          title: 'Винил и игла',
+          category: 'Аналоговый объект',
+          desc: 'Пластинка со световым бликом на дорожках, прозрачным отверстием шпинделя и диагональным тонармом с вырезом-ореолом. В дуотоне центральный лейбл вспыхивает акцентным #e63946.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl and Stylus">
+  <defs>
+    <mask id="muse-vinyl-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M17.6 45.75A14.6 14.6 0 0 1 13.55 33.4" fill="none" stroke="#000000" stroke-width="2.9" stroke-linecap="round"/>
+      <circle cx="28" cy="35.5" r="10.4" fill="#000000"/>
+      <path d="M51 12.5L41.8 30.8L38.2 33" fill="none" stroke="#000000" stroke-width="9.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <mask id="muse-vinyl-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="28" cy="35.5" r="2.3" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle cx="28" cy="35.5" r="21.5" fill="currentColor" mask="url(#muse-vinyl-disc)"/>
+  <circle cx="28" cy="35.5" r="7.5" fill="currentColor" data-accent="true" mask="url(#muse-vinyl-label)"/>
+  <circle cx="51" cy="12.5" r="5" fill="currentColor"/>
+  <path d="M51 12.5L41.8 30.8L38.2 33" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+        },
+        {
+          id: '04',
+          file: '04-lyre-pulse.svg',
+          title: 'Лира',
+          category: 'Классический образ',
+          desc: 'Минималистичная греческая лира — прямой символ музы. Две массивные внутренние струны считываются одновременно как знак паузы, соединяя классическую поэтику с цифровым плеером.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Lyre">
+  <rect x="23.8" y="19" width="4.6" height="30.8" rx="2.3" fill="currentColor"/>
+  <rect x="35.6" y="19" width="4.6" height="30.8" rx="2.3" fill="currentColor" data-accent="true"/>
+  <path fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" d="M13.5 11.5V33.5a18.5 18.5 0 0 0 37 0V11.5"/>
+  <rect x="8.5" y="16" width="47" height="5.4" rx="2.7" fill="currentColor"/>
+</svg>`,
+        },
+        {
+          id: '05',
+          file: '05-prism-play.svg',
+          title: 'Призма Play',
+          category: 'Геометрия / Спектр',
+          desc: 'Треугольник Play, рассечённый на три архитектурные колонки эквалайзера с чётким шагом и мягкими углами. Правая вершина направляет взгляд вперёд — в момент старта трека.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Prism Play">
+  <path fill="currentColor" d="M12.5 12.2Q12.5 9.2 15.2 10.55L20.8 13.35Q22.6 14.25 22.6 16.25V47.75Q22.6 49.75 20.8 50.65L15.2 53.45Q12.5 54.8 12.5 51.8Z"/>
+  <path fill="currentColor" d="M27.6 19.75Q27.6 16.75 30.3 18.1L35.9 20.9Q37.7 21.8 37.7 23.8V40.2Q37.7 42.2 35.9 43.1L30.3 45.9Q27.6 47.25 27.6 44.25Z"/>
+  <path fill="currentColor" data-accent="true" d="M42.7 27.3Q42.7 24.3 45.4 25.65L54.1 30Q56.8 31.35 56.8 32Q56.8 32.65 54.1 34L45.4 38.35Q42.7 39.7 42.7 36.7Z"/>
+</svg>`,
+        },
+        {
+          id: '06',
+          file: '06-fermata.svg',
+          title: 'Фермата',
+          category: 'Нотный знак',
+          desc: 'Современная трактовка нотного знака ферматы — «задержать дыхание и вслушаться». Плавная сужающаяся дуга и плотная точка формируют лаконичную эмблему всего из двух чистых фигур.',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Fermata">
+  <path fill="currentColor" d="M6.9 40.6C8.3 23.6 19 14 32 14C45 14 55.7 23.6 57.1 40.6A2.12 2.12 0 0 1 52.9 41.2C50.7 30.2 42.2 24.8 32 24.8C21.8 24.8 13.3 30.2 11.1 41.2A2.12 2.12 0 0 1 6.9 40.6Z"/>
+  <circle fill="currentColor" data-accent="true" cx="32" cy="41" r="7.1"/>
+</svg>`,
+        },
+      ]
+
+      const SIZES = [16, 24, 32, 48, 64, 128]
+      let uidCounter = 0
+      let selectedId = '01'
+
+      function makeSvg(logo, size) {
+        const uid = 'u' + ++uidCounter
+        let markup = logo.svg
+          .replace(/muse-vinyl-disc/g, `muse-vinyl-disc-${uid}`)
+          .replace(/muse-vinyl-label/g, `muse-vinyl-label-${uid}`)
+          .replace('<svg ', `<svg class="logo-svg" width="${size}" height="${size}" `)
+        return markup
+      }
+
+      function renderQuickStrip() {
+        const el = document.getElementById('quickStrip')
+        el.innerHTML = LOGOS.map(
+          (l) => `
+          <button type="button" class="quick-item${l.id === selectedId ? ' is-selected' : ''}" data-select="${l.id}">
+            ${makeSvg(l, 48)}
+            <span class="quick-label">${l.title}</span>
+            <span class="quick-num">${l.id}</span>
+          </button>`,
+        ).join('')
+      }
+
+      function renderCards() {
+        const el = document.getElementById('cardsGrid')
+        el.innerHTML = LOGOS.map((l) => {
+          const ladder = SIZES.map(
+            (s) => `
+              <div class="size-step">
+                ${makeSvg(l, s)}
+                <span>${s}px</span>
+              </div>`,
+          ).join('')
+          return `
+            <article class="card${l.id === selectedId ? ' is-selected' : ''}" id="card-${l.id}" data-card="${l.id}">
+              <div class="card-head">
+                <div>
+                  <div class="card-kicker">${l.id} · ${l.category}</div>
+                  <h3 class="card-title">${l.title}</h3>
+                </div>
+                <span class="card-file">${l.file}</span>
+              </div>
+
+              <div class="card-stage">
+                <div class="grid-box">${makeSvg(l, 128)}</div>
+                <div class="stage-app-preview" title="Превью в иконке приложения">
+                  <div class="app-tile sm tile-dark">${makeSvg(l, 22)}</div>
+                  <div class="app-tile sm tile-accent">${makeSvg(l, 22)}</div>
+                </div>
+                <span class="stage-tag">128px · 64×64</span>
+              </div>
+
+              <p class="card-desc">${l.desc}</p>
+
+              <div class="size-block">
+                <div class="mini-label">Масштабирование · 1:1</div>
+                <div class="size-ladder">${ladder}</div>
+              </div>
+
+              <div class="lockups">
+                <div class="lockup-cell">
+                  <div class="lockup-row">
+                    ${makeSvg(l, 22)}
+                    <span class="wordmark wm-nav">Muse</span>
+                  </div>
+                  <span class="lockup-meta">Шапка · 22px</span>
+                </div>
+                <div class="lockup-cell">
+                  <div class="lockup-row">
+                    ${makeSvg(l, 16)}
+                    <span class="wordmark wm-caps">Muse</span>
+                  </div>
+                  <span class="lockup-meta">Капс · 16px</span>
+                </div>
+                <div class="lockup-cell">
+                  <div class="lockup-stack">
+                    <div class="app-tile sm tile-dark">${makeSvg(l, 20)}</div>
+                    <span class="wordmark wm-stack">Muse</span>
+                  </div>
+                  <span class="lockup-meta">Иконка · стек</span>
+                </div>
+              </div>
+
+              <div class="card-actions">
+                <div class="btn-group">
+                  <button type="button" class="btn${l.id === selectedId ? ' is-active' : ''}" data-select="${l.id}">
+                    ${l.id === selectedId ? '✓ В контексте' : 'Примерить'}
+                  </button>
+                  ${l.id === '03' ? '<a class="btn" href="vinyl.html">15 вариаций →</a>' : ''}
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn" data-copy="${l.id}">Копировать SVG</button>
+                  <a class="btn" href="${l.file}" target="_blank" rel="noopener">Открыть ↗</a>
+                </div>
+              </div>
+            </article>`
+        }).join('')
+      }
+
+      function renderContext() {
+        const l = LOGOS.find((item) => item.id === selectedId) || LOGOS[0]
+        document.getElementById('ctxName').textContent = `${l.id} ${l.title}`
+        document.getElementById('ctxRailMark').innerHTML = makeSvg(l, 24)
+        document.getElementById('ctxFavicon').innerHTML = makeSvg(l, 16)
+        document.getElementById('ctxTileDark').innerHTML = makeSvg(l, 40)
+        document.getElementById('ctxTileLight').innerHTML = makeSvg(l, 40)
+        document.getElementById('ctxTileAccent').innerHTML = makeSvg(l, 40)
+      }
+
+      function updateSelection(id) {
+        selectedId = id
+        document.querySelectorAll('.quick-item').forEach((btn) => {
+          btn.classList.toggle('is-selected', btn.dataset.select === id)
+        })
+        document.querySelectorAll('.card').forEach((card) => {
+          const on = card.dataset.card === id
+          card.classList.toggle('is-selected', on)
+          const btn = card.querySelector('[data-select]')
+          if (btn) {
+            btn.classList.toggle('is-active', on)
+            btn.textContent = on ? '✓ В контексте' : 'Примерить'
+          }
+        })
+        renderContext()
+      }
+
+      async function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text)
+          return
+        }
+        const ta = document.createElement('textarea')
+        ta.value = text
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+
+      // Wire controls
+      document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+        btn.onclick = () => {
+          const theme = btn.dataset.themeBtn
+          document.documentElement.dataset.theme = theme
+          document
+            .querySelectorAll('[data-theme-btn]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+        }
+      })
+
+      document.querySelectorAll('[data-color-btn]').forEach((btn) => {
+        btn.onclick = () => {
+          const mode = btn.dataset.colorBtn
+          document.documentElement.dataset.color = mode
+          document
+            .querySelectorAll('[data-color-btn]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
+        }
+      })
+
+      const gridToggle = document.getElementById('gridToggle')
+      gridToggle.onclick = () => {
+        const next = document.documentElement.dataset.grid === 'on' ? 'off' : 'on'
+        document.documentElement.dataset.grid = next
+        gridToggle.setAttribute('aria-pressed', String(next === 'on'))
+      }
+
+      document.addEventListener('click', async (e) => {
+        const sel = e.target.closest('[data-select]')
+        if (sel) {
+          updateSelection(sel.dataset.select)
+          if (sel.classList.contains('quick-item')) {
+            document.getElementById('card-' + sel.dataset.select)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'nearest',
+            })
+          }
+          return
+        }
+        const cpy = e.target.closest('[data-copy]')
+        if (cpy) {
+          const logo = LOGOS.find((item) => item.id === cpy.dataset.copy)
+          if (!logo) return
+          try {
+            await copyText(logo.svg)
+            const prev = cpy.textContent
+            cpy.textContent = 'Скопировано ✓'
+            cpy.classList.add('is-active')
+            setTimeout(() => {
+              cpy.textContent = prev
+              cpy.classList.remove('is-active')
+            }, 1400)
+          } catch {
+            cpy.textContent = 'Ошибка'
+          }
+        }
+      })
+
+      // Initial render (remove dead ladder var cleanup)
+      renderQuickStrip()
+      renderCards()
+      renderContext()
+    </script>
+  </body>
+</html>

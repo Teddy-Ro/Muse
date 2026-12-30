@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#080808" />
+    <title>Muse · Mobile</title>
+    <link rel="icon" href="../../static/mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <article data-start="listen" aria-label="Listen"></article>
+      <article data-start="queue" aria-label="Queue"></article>
+      <article data-start="library" aria-label="Library"></article>
+    </main>
+    <template>
+      <div class="screen">
+        <div class="status" aria-hidden="true">
+          <strong>9:41</strong>
+          <svg width="72" height="14" viewBox="0 0 72 14" fill="currentColor">
+            <rect x="1" y="8" width="3.5" height="5" rx="1" />
+            <rect x="6" y="6" width="3.5" height="7" rx="1" />
+            <rect x="11" y="3.5" width="3.5" height="9.5" rx="1" />
+            <rect x="16" y="1" width="3.5" height="12" rx="1" />
+            <path
+              d="M24 5Q32.5 -3 41 5L39.2 6.9Q32.5 1 25.8 6.9ZM27 8Q32.5 3 38 8L36.1 10Q32.5 6.9 28.9 10ZM30 11Q32.5 9 35 11L32.5 13.6Z"
+            />
+            <rect
+              x="46.5"
+              y="1"
+              width="23"
+              height="12"
+              rx="3.5"
+              stroke="currentColor"
+              opacity=".5"
+              fill="none"
+            />
+            <rect x="48" y="2.5" width="20" height="9" rx="2" />
+            <path d="M71 5Q73 7 71 9Z" />
+          </svg>
+        </div>
+        <div class="scroll"></div>
+        <footer></footer>
+        <div class="overlay" hidden></div>
+        <output role="status"></output>
+      </div>
+    </template>
+    <script src="../icons.js"></script>
+    <script src="mobile.js"></script>
+  </body>
+</html>

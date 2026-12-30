@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Prism Play">
+  <path fill="currentColor" d="M12.5 12.2Q12.5 9.2 15.2 10.55L20.8 13.35Q22.6 14.25 22.6 16.25V47.75Q22.6 49.75 20.8 50.65L15.2 53.45Q12.5 54.8 12.5 51.8Z"/>
+  <path fill="currentColor" d="M27.6 19.75Q27.6 16.75 30.3 18.1L35.9 20.9Q37.7 21.8 37.7 23.8V40.2Q37.7 42.2 35.9 43.1L30.3 45.9Q27.6 47.25 27.6 44.25Z"/>
+  <path fill="currentColor" data-accent="true" d="M42.7 27.3Q42.7 24.3 45.4 25.65L54.1 30Q56.8 31.35 56.8 32Q56.8 32.65 54.1 34L45.4 38.35Q42.7 39.7 42.7 36.7Z"/>
+</svg>

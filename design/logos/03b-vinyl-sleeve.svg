@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Muse — Vinyl Sleeve">
+  <defs>
+    <mask id="muse-sleeve-disc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="0" y="0" width="30.7" height="64" fill="#000000"/>
+      <path d="M47.1 21.2A13.2 13.2 0 0 1 50.3 39.6" fill="none" stroke="#000000" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="39.5" cy="32" r="9.5" fill="#000000"/>
+    </mask>
+    <mask id="muse-sleeve-label" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="39.5" cy="32" r="2.3" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect x="6" y="12" width="21.5" height="40" rx="3.2" fill="currentColor"/>
+  <circle cx="39.5" cy="32" r="18.5" fill="currentColor" mask="url(#muse-sleeve-disc)"/>
+  <circle cx="39.5" cy="32" r="7.2" fill="currentColor" data-accent="true" mask="url(#muse-sleeve-label)"/>
+</svg>
