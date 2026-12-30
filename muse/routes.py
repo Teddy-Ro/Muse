@@ -3,13 +3,22 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
-from flask import Blueprint, abort, current_app, jsonify
+import requests
+from flask import Blueprint, Response, abort, current_app, jsonify, request, stream_with_context
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from engine import norm
 
-from .network import ProviderError, Throttled
+from .matching import Download, Stream, YtDlpAsset
+from .network import HEADERS, ProviderError, Throttled
 from .providers import DOWNLOAD_PROVIDERS
+from .stream import (
+    _HLS_PROTOCOLS,
+    MIME_BY_EXT,
+    _fetch_bytes,
+    _parse_hls_manifest,
+    resolve_stream_info,
+)
 
 
 def selection():
@@ -155,6 +164,96 @@ def source_routes(jobs, public, body):
         row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
         return jsonify(id=tid, ready=ready, streaming=is_streaming, track=public(row))
 
+    @api.get("/preview")
+    def preview_search_hit():
+        token = str(request.args.get("token") or "").strip()
+        if not token:
+            raise ValueError("Обнови результаты поиска")
+        try:
+            source, query, ref, _song = selection().loads(token, max_age=1800)
+        except BadSignature:
+            raise ValueError("Обнови результаты поиска") from None
+        queue = jobs()
+        if source not in queue.enabled():
+            raise ValueError("Разреши этот источник в настройках")
+        try:
+            hits = queue.catalogue.search(source, query)
+        except (ProviderError, Throttled) as exc:
+            raise ValueError(str(exc)) from None
+        hit = next((h for h in hits if h.ref == ref), None)
+        if hit is None:
+            abort(404)
+
+        asset = hit.asset
+        resp_headers = {"Accept-Ranges": "none", "Cache-Control": "private, no-store"}
+
+        if isinstance(asset, YtDlpAsset):
+            try:
+                info = resolve_stream_info(asset)
+            except ProviderError as exc:
+                raise ValueError(str(exc)) from None
+            mime = MIME_BY_EXT.get(info["ext"], "audio/mpeg")
+            hdrs = info.get("headers") or HEADERS
+            if info["protocol"] in _HLS_PROTOCOLS:
+                try:
+                    manifest = _fetch_bytes(info["url"], hdrs, timeout=(4, 10)).decode("utf-8", "replace")
+                except (OSError, ProviderError) as exc:
+                    raise ValueError(str(exc)) from None
+                init_url, segments = _parse_hls_manifest(info["url"], manifest)
+                if not segments:
+                    abort(404)
+
+                def iter_hls():
+                    if init_url:
+                        yield _fetch_bytes(init_url, hdrs, timeout=(4, 15))
+                    for seg_url in segments[:24]:
+                        yield _fetch_bytes(seg_url, hdrs, timeout=(4, 15))
+
+                return Response(stream_with_context(iter_hls()), mimetype=mime, headers=resp_headers)
+
+            upstream = requests.get(info["url"], headers=hdrs, stream=True, timeout=(5, 15))
+            if upstream.status_code != 200:
+                upstream.close()
+                abort(404)
+
+            def iter_http():
+                try:
+                    for chunk in upstream.iter_content(64 * 1024):
+                        if chunk:
+                            yield chunk
+                finally:
+                    upstream.close()
+
+            return Response(stream_with_context(iter_http()), mimetype=mime, headers=resp_headers)
+
+        if isinstance(asset, (Download, Stream)):
+            req_kwargs = {"headers": HEADERS, "stream": True, "timeout": (5, 15)}
+            if isinstance(asset, Download):
+                req_kwargs["params"] = asset.params
+                req_kwargs["allow_redirects"] = False
+            upstream = requests.get(asset.url, **req_kwargs)
+            if upstream.status_code != 200:
+                upstream.close()
+                abort(404)
+            default_mime = (
+                MIME_BY_EXT.get(asset.suffix.lower(), "application/octet-stream")
+                if isinstance(asset, Download)
+                else "audio/mpeg"
+            )
+            mime = upstream.headers.get("Content-Type", "").split(";", 1)[0].strip() or default_mime
+
+            def iter_direct():
+                try:
+                    for chunk in upstream.iter_content(64 * 1024):
+                        if chunk:
+                            yield chunk
+                finally:
+                    upstream.close()
+
+            return Response(stream_with_context(iter_direct()), mimetype=mime, headers=resp_headers)
+
+        abort(404)
+
     @api.post("/replace")
     def replace_version():
         data = body()
@@ -168,9 +267,22 @@ def source_routes(jobs, public, body):
         queue = jobs()
         if not queue.db.execute("select 1 from tracks where id=?", (tid,)).fetchone():
             abort(404)
-        tid, count = queue.replace_version(tid, source, query, ref, song)
+        tid, ready, is_streaming = queue.replace_version(tid, source, query, ref, song)
+        queued = int(
+            bool(
+                queue.db.execute(
+                    "select 1 from source_jobs where tid=? and state='pending'", (tid,)
+                ).fetchone()
+            )
+        )
         row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
-        return jsonify(id=tid, queued=count, track=public(row))
+        return jsonify(
+            id=tid,
+            ready=ready,
+            streaming=is_streaming,
+            queued=queued,
+            track=public(row),
+        )
 
     @api.post("/jobs")
     def enqueue():

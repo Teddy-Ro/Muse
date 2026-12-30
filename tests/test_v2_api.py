@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import app
 from engine import DEFAULT
-from muse.matching import Download, Hit, Recording
-from muse.providers import Catalogue, Subsonic
+from muse.matching import Download, Hit, Recording, YtDlpAsset
+from muse.providers import Catalogue, SoundCloud, Subsonic
 
 
 def make_wav(seconds: float = 1.0, byte_fill: bytes = b"\x00") -> io.BytesIO:
@@ -28,7 +28,12 @@ class TestV2API(unittest.TestCase):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         self.root = Path(td.name)
-        providers = Catalogue({"subsonic": Subsonic("https://example.invalid", "secret-key")})
+        providers = Catalogue(
+            {
+                "subsonic": Subsonic("https://example.invalid", "secret-key"),
+                "soundcloud": SoundCloud(),
+            }
+        )
         p = patch.multiple(app, DATA=self.root, PASSWORD=None, CLOUD=None, catalogue=providers)
         p.start()
         self.addCleanup(p.stop)
@@ -259,23 +264,26 @@ class TestV2API(unittest.TestCase):
             "remix-ref-42",
             Download("https://example.invalid/remix", ".wav"),
         )
-        with patch.object(Subsonic, "search", return_value=[alt_hit]):
+        with (
+            patch.object(Subsonic, "search", return_value=[alt_hit]),
+            patch("muse.audio.requests.get") as mock_get,
+        ):
+            resp = mock_get.return_value.__enter__.return_value
+            resp.status_code, resp.headers = 200, {}
+            resp.iter_content.return_value = [new_bytes]
+
             rows = self.post("sources/search", source="subsonic", query="Original Title remix")["rows"]
             token = rows[0]["token"]
             rep = self.post("sources/replace", id=tid, token=token)
             self.assertEqual(rep["id"], tid)
-            self.assertEqual(rep["queued"], 1)
+            self.assertTrue(rep["ready"])
+            self.assertFalse(rep["streaming"])
+            self.assertEqual(rep["queued"], 0)
+            self.assertTrue(rep["track"]["playable"])
             # Old file deleted because unreferenced
             self.assertFalse((self.root / old_path).exists())
 
-            # Process download job
-            with patch("muse.audio.requests.get") as mock_get:
-                resp = mock_get.return_value.__enter__.return_value
-                resp.status_code, resp.headers = 200, {}
-                resp.iter_content.return_value = [new_bytes]
-                self.assertTrue(app.jobs().work_one())
-
-        # Verify track identity, like, playlist, and history are 100% untouched
+        # Verify track identity, like, playlist, and history are 100% untouched (no work_one() needed!)
         after = self.client.get(f"/api/track/{tid}").json
         self.assertEqual(after["artist"], "Original Artist")
         self.assertEqual(after["title"], "Original Title")
@@ -287,7 +295,7 @@ class TestV2API(unittest.TestCase):
         hist = self.client.get("/api/history").json["rows"]
         self.assertTrue(any(h["track"]["id"] == tid for h in hist))
 
-        # Audio served is now the new remix bytes
+        # Audio served is immediately the new remix bytes
         with self.client.get(f"/api/play/{tid}") as r:
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.data, new_bytes)
@@ -299,6 +307,74 @@ class TestV2API(unittest.TestCase):
             headers={"X-Wave": "1"},
         )
         self.assertEqual(r404.status_code, 404)
+
+    def test_sources_preview_download_and_ytdlp_without_mutating_db(self):
+        self.post("settings", permissions={"subsonic": True, "soundcloud": True})
+        wav_bytes = make_wav(1.0, b"\x02").getvalue()
+
+        # 1. Direct Download asset preview
+        dl_hit = Hit(
+            Recording("Preview Artist", "Remix Cut", 1),
+            "prev-dl-1",
+            Download("https://example.invalid/preview.wav", ".wav"),
+        )
+        with (
+            patch.object(Subsonic, "search", return_value=[dl_hit]),
+            patch("muse.routes.requests.get") as mock_get,
+        ):
+            upstream = mock_get.return_value
+            upstream.status_code = 200
+            upstream.headers = {"Content-Type": "audio/wav"}
+            upstream.iter_content.return_value = [wav_bytes]
+
+            token = self.post("sources/search", source="subsonic", query="Remix Cut")["rows"][0]["token"]
+            with self.client.get(f"/api/sources/preview?token={token}") as r:
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.mimetype, "audio/wav")
+                self.assertEqual(r.data, wav_bytes)
+            upstream.close.assert_called_once()
+
+        # 2. YtDlpAsset HLS preview
+        yt_hit = Hit(
+            Recording("SC Artist", "Live Version", 120),
+            "sc-ref-7",
+            YtDlpAsset("https://soundcloud.com/example/live"),
+        )
+        with (
+            patch.object(SoundCloud, "search", return_value=[yt_hit]),
+            patch(
+                "muse.routes.resolve_stream_info",
+                return_value={
+                    "url": "https://cdn.example/playlist.m3u8",
+                    "ext": ".m4a",
+                    "protocol": "m3u8_native",
+                    "headers": {"User-Agent": "Test"},
+                    "duration": 120,
+                    "cover_url": "",
+                    "album": "",
+                },
+            ),
+            patch(
+                "muse.routes._fetch_bytes",
+                side_effect=[
+                    b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\nseg1.m4s\nseg2.m4s\n",
+                    b"INIT",
+                    b"SEG1",
+                    b"SEG2",
+                ],
+            ),
+        ):
+            sc_token = self.post("sources/search", source="soundcloud", query="Live Version")["rows"][0]["token"]
+            with self.client.get(f"/api/sources/preview?token={sc_token}") as r:
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.mimetype, "audio/mp4")
+                self.assertEqual(r.data, b"INITSEG1SEG2")
+
+        # Database was NOT mutated by previews
+        self.assertEqual(app.db().execute("select count(*) from tracks").fetchone()[0], 0)
+
+        # Invalid token returns 400
+        self.assertEqual(self.client.get("/api/sources/preview?token=bad-token").status_code, 400)
 
     def test_v2_features_clap_presets_and_local_encode(self):
         self.post("import", text="Metal Band — Fury\nChill Band — Rain")

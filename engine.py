@@ -259,6 +259,7 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None, pre
             or plays
             or (fraction > 0 and fraction >= c["familiar"])
             or (c["knownLists"] and i in lists)
+            or (c["mode"] == "new" and (last > 0 or skipped > 0 or fraction > 0.02))
         ):
             known.add(key)
         if disliked or i in excluded:
@@ -464,6 +465,7 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None, pre
 
     pools = {True: [], False: []}
     stats = Counter()
+    tail_set = {int(t) for t in (tail or ())}
     track_attrs = {}
     for tid in tail[-4:]:
         if tid in tracks and tid in refs:
@@ -622,6 +624,13 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None, pre
             )
         else:
             score = base
+
+        # Prevent recently played / tail tracks from popping back to the top when switching modes
+        if i in tail_set:
+            score = max(0.0, score - 0.30)
+        elif last and 0 <= now - last < 21600 and c["mode"] in ("mix", "venture") and src != "recent":
+            recency_decay = 1.0 - (now - last) / 21600.0
+            score = max(0.0, score - 0.18 * recency_decay)
 
         pools[fresh].append((score, i, f, base))
         mv = e_info["mood_vec"] if e_info else None

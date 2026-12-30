@@ -178,8 +178,10 @@ class Jobs:
             _save_cover_bg(self.root, tid, song["cover_url"])
         return tid, count
 
-    def replace_version(self, tid: int, source: str, query: str, ref: str, song: dict) -> tuple[int, int]:
-        """Replace audio on an existing track without changing artist, title, likes, playlists, or history."""
+    def replace_version(
+        self, tid: int, source: str, query: str, ref: str, song: dict
+    ) -> tuple[int, bool, bool]:
+        """Replace audio on an existing track immediately without changing artist, title, likes, playlists, or history."""
         if source not in self.enabled():
             raise ValueError("Разреши этот источник в настройках")
         active = streams.get(tid)
@@ -205,7 +207,6 @@ class Jobs:
                     "select 1 from tracks where path=? and id!=? limit 1", (old_path, tid)
                 ).fetchone()
                 should_delete = other is None
-            count = self.enqueue([tid], source=source, query=query, ref=ref)
         if should_delete:
             target = (self.root / old_path).resolve()
             if target.is_relative_to(self.root.resolve()):
@@ -217,7 +218,39 @@ class Jobs:
                     cached_file.unlink(missing_ok=True)
         if song.get("cover_url"):
             _save_cover_bg(self.root, tid, song["cover_url"])
-        return tid, count
+
+        hit = None
+        try:
+            hits = self.catalogue.search(source, query)
+            hit = next((h for h in hits if h.ref == ref), None)
+        except (OSError, ValueError) as exc:
+            log.warning("Immediate replace lookup %s failed for %s: %s", source, tid, exc)
+            if isinstance(exc, Throttled):
+                self.catalogue.pause(source, exc.seconds)
+
+        if hit is not None and source in DOWNLOAD_PROVIDERS:
+            ready, is_streaming = self.ensure_stream(
+                tid, preferred=(source, hit), wait_complete=False
+            )
+            return tid, ready, is_streaming
+
+        if hit is not None and isinstance(hit.asset, Stream):
+            with self.db:
+                fresh = self.db.execute("select meta from tracks where id=?", (tid,)).fetchone()
+                if fresh:
+                    m = json.loads(fresh["meta"] or "{}")
+                    m["share"] = hit.asset.share
+                    if hit.song.duration:
+                        m["duration"] = hit.song.duration
+                    self.db.execute(
+                        "update tracks set stream=?, origin=?, meta=? where id=?",
+                        (hit.asset.url, source, json.dumps(m), tid),
+                    )
+            return tid, True, False
+
+        with self.db:
+            self.enqueue([tid], source=source, query=query, ref=ref)
+        return tid, False, False
 
     def recent(self):
         return self.db.execute(
@@ -453,7 +486,16 @@ class Jobs:
             return True
 
     def _try_candidate(
-        self, tid: int, name: str, hit, song: Recording, protect, active_cache, wait_complete: bool
+        self,
+        tid: int,
+        name: str,
+        hit,
+        song: Recording,
+        protect,
+        active_cache,
+        wait_complete: bool,
+        *,
+        explicit_hit: bool = False,
     ) -> tuple[bool, bool] | None:
         if isinstance(hit.asset, YtDlpAsset) and not wait_complete:
             active = self._start_progressive(
@@ -462,8 +504,9 @@ class Jobs:
             if active.wait_ready(timeout=15.0):
                 return True, not active.done
             raise ProviderError(active.failed or "Источник не отдал поток аудио")
+        expected_duration = (hit.song.duration or 0) if explicit_hit else (song.duration or hit.song.duration)
         if self._try_full_download(
-            tid, name, hit, song.duration or hit.song.duration, protect, active_cache, wait_complete
+            tid, name, hit, expected_duration, protect, active_cache, wait_complete
         ):
             return True, False
         return None
@@ -499,7 +542,14 @@ class Jobs:
             if pref_name in DOWNLOAD_PROVIDERS and self.permissions().get(pref_name):
                 try:
                     result = self._try_candidate(
-                        tid, pref_name, pref_hit, song, protect, active_cache, wait_complete
+                        tid,
+                        pref_name,
+                        pref_hit,
+                        song,
+                        protect,
+                        active_cache,
+                        wait_complete,
+                        explicit_hit=True,
                     )
                     if result is not None:
                         return result

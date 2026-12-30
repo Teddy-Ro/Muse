@@ -979,6 +979,41 @@ class TestRecSysV2(unittest.TestCase):
                 self.assertGreaterEqual(d, 100.0)
         db.close()
 
+    def test_discover_excludes_already_heard_and_demotes_recent_tail(self):
+        """In mode='new' (Discover), tracks with last>0 (even plays=0, fraction=0.1) or skipped>0
+        are never returned again; in mix/venture, recently played and tail tracks are softly demoted."""
+        db = _make_db(enriched=True)
+        now = time.time()
+        t_partial = _add_track(db, "Artist1", "Played15s")
+        t_skipped = _add_track(db, "Artist2", "SkippedEarly")
+        t_frac = _add_track(db, "Artist3", "SmallFraction")
+        t_fresh1 = _add_track(db, "Artist4", "TrulyNew1")
+        t_fresh2 = _add_track(db, "Artist5", "TrulyNew2")
+
+        # Partial listen (15s, plays=0, fraction=0.10 < familiar=0.5)
+        db.execute("update tracks set last=?, plays=0, fraction=0.10 where id=?", (now - 120, t_partial))
+        # Skipped track even with cooldown=0 (old skip)
+        db.execute("update tracks set skipped=?, plays=0, fraction=0.05 where id=?", (now - 10 * 86400, t_skipped))
+        # Non-trivial fraction without plays
+        db.execute("update tracks set fraction=0.08, plays=0 where id=?", (t_frac,))
+
+        # Discover (mode='new', novelty=1) MUST exclude all three heard tracks
+        cfg_new = engine.config({"mode": "new", "novelty": 1, "explore": 0, "spacing": 0, "cooldown": 0})
+        rows, _ = engine.rank(db, cfg_new, False, set(), [], [], 10, engine.WEIGHTS, now=now)
+        returned_ids = {r["id"] for r in rows}
+        self.assertEqual(returned_ids, {t_fresh1, t_fresh2})
+        self.assertNotIn(t_partial, returned_ids)
+        self.assertNotIn(t_skipped, returned_ids)
+        self.assertNotIn(t_frac, returned_ids)
+
+        # In mix mode, recently played track and track in tail are demoted below fresh unplayed tracks
+        cfg_mix = engine.config({"mode": "mix", "explore": 0, "spacing": 0})
+        rows_mix, _ = engine.rank(db, cfg_mix, False, set(), [t_fresh2], [], 10, engine.WEIGHTS, now=now)
+        mix_ids = [r["id"] for r in rows_mix]
+        self.assertLess(mix_ids.index(t_fresh1), mix_ids.index(t_partial))
+        self.assertLess(mix_ids.index(t_fresh1), mix_ids.index(t_fresh2))
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
