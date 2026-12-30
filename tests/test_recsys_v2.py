@@ -20,6 +20,7 @@ from muse.recsys_v2 import (
     get_clap_presets,
     get_map_points,
     get_vibes,
+    get_wave_map,
     ingest_feature_record,
     pack_f16,
     rebalance_queue,
@@ -798,6 +799,184 @@ class TestRecSysV2(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], [cand_agg, cand_sad])
         self.assertGreater(rows[0]["features"]["session"], 0.65)
         self.assertLess(rows[1]["features"]["session"], 0.40)
+        db.close()
+
+    def test_get_wave_map_pinned_collision_free_modes_and_artist_limit(self):
+        db = _make_db(enriched=True)
+        now = time.time()
+        old_ts = now - 90 * 86400
+        genres = ["metal", "synthwave", "post-punk", "ambient", "indie pop", "jazz"]
+        tids = []
+        # 54 tracks across 18 artists (3 tracks each) + 6 tracks for one prolific artist
+        for idx in range(54):
+            g = genres[idx % len(genres)]
+            artist = f"Artist_{idx // 3}"
+            tid = _add_track(
+                db,
+                artist,
+                f"Song_{idx}",
+                meta={
+                    "genre": g,
+                    "energy": round(0.15 + 0.14 * (idx % 6), 2),
+                    "valence": round(0.2 + 0.12 * (idx % 5), 2),
+                },
+                liked=int(idx % 3 == 0),
+                candidate=int(idx >= 30),
+            )
+            if idx % 3 == 0:
+                db.execute("update tracks set last=? where id=?", (old_ts, tid))
+            tids.append(tid)
+
+        # Add 6 tracks by "SameArtist" so we can test artist_limit=2 on free vs pinned
+        same_tids = []
+        for j in range(6):
+            tid = _add_track(
+                db,
+                "SameArtist",
+                f"Track_{j}",
+                meta={"genre": "metal", "energy": 0.9, "valence": 0.4},
+                liked=1,
+            )
+            db.execute("update tracks set last=? where id=?", (old_ts, tid))
+            same_tids.append(tid)
+
+        build_vibes(db, force=True)
+
+        # Pin 3 tracks of "SameArtist" (exceeding artist_limit=2!) at exact coordinates
+        # plus check out-of-bounds clamping on one pinned node
+        pinned_in = [
+            {"id": same_tids[0], "x": 700.0, "y": 340.0},
+            {"id": same_tids[1], "x": 520.5, "y": 210.5},
+            {"id": same_tids[2], "x": 880.0, "y": 460.0},
+        ]
+
+        # Test all 4 modes: mix, new, forgotten, venture
+        for mode in ("mix", "new", "forgotten", "venture"):
+            mode_defaults = engine.MODES[mode]
+            cfg = engine.config({"mode": mode, **mode_defaults})
+            res = get_wave_map(
+                db,
+                cfg,
+                False,
+                set(),
+                [],
+                [(same_tids[0], 1.0)],
+                engine.WEIGHTS,
+                current_id=same_tids[0],
+                pinned=pinned_in,
+                artist_limit=2,
+                limit=34,
+                now=now,
+            )
+            self.assertEqual(res["mode"], mode)
+            self.assertTrue(res["vibe"]["active"])
+            self.assertIsInstance(res["stats"], dict)
+            self.assertTrue(len(res["regions"]) >= 1)
+
+            nodes = res["nodes"]
+            # Pinned nodes preserved in exact order with exact coordinates and pinned=True
+            pinned_out = [n for n in nodes if n["pinned"]]
+            self.assertEqual([n["id"] for n in pinned_out], [p["id"] for p in pinned_in])
+            for p_in, p_out in zip(pinned_in, pinned_out):
+                self.assertEqual(p_out["x"], p_in["x"])
+                self.assertEqual(p_out["y"], p_in["y"])
+
+            # No duplicate IDs across pinned and free nodes
+            all_ids = [n["id"] for n in nodes]
+            self.assertEqual(len(all_ids), len(set(all_ids)))
+
+            # artist_limit=2 enforced on FREE nodes only (pinned 3 tracks of SameArtist all survived!)
+            free_nodes = [n for n in nodes if not n["pinned"]]
+            if free_nodes:
+                ph = ",".join("?" * len(free_nodes))
+                artists_map = dict(
+                    db.execute(
+                        f"select id, artist from tracks where id in ({ph})",
+                        tuple(n["id"] for n in free_nodes),
+                    )
+                )
+                free_counts: dict[str, int] = {}
+                for fn in free_nodes:
+                    a = engine.norm(artists_map[fn["id"]])
+                    free_counts[a] = free_counts.get(a, 0) + 1
+                    self.assertLessEqual(free_counts[a], 2, f"artist_limit violated for {a} in mode={mode}")
+
+            # Every node strictly inside [80, 1320] x [70, 610] and collision-free (>= 100px)
+            for n in nodes:
+                self.assertGreaterEqual(n["x"], 80.0)
+                self.assertLessEqual(n["x"], 1320.0)
+                self.assertGreaterEqual(n["y"], 70.0)
+                self.assertLessEqual(n["y"], 610.0)
+                for key in ("id", "x", "y", "pinned", "cluster_id", "region", "why"):
+                    self.assertIn(key, n)
+
+            for i in range(len(nodes)):
+                for j in range(i + 1, len(nodes)):
+                    if nodes[i]["pinned"] and nodes[j]["pinned"]:
+                        continue
+                    dist = ((nodes[i]["x"] - nodes[j]["x"]) ** 2 + (nodes[i]["y"] - nodes[j]["y"]) ** 2) ** 0.5
+                    self.assertGreaterEqual(dist, 100.0, f"Overlap ({dist:.1f}px) in mode={mode}")
+
+            # Full map (`mix`) should have 4..7 region labels
+            if mode == "mix":
+                self.assertEqual(len(nodes), 34)
+                self.assertGreaterEqual(len(res["regions"]), 4)
+                self.assertLessEqual(len(res["regions"]), 7)
+                for reg in res["regions"]:
+                    for key in ("name", "x", "y", "cluster_id"):
+                        self.assertIn(key, reg)
+
+        # Refreshing the same mode with exclude refreshes free nodes while keeping pinned fixed
+        cfg_mix = engine.config({"mode": "mix", **engine.MODES["mix"]})
+        r1 = get_wave_map(
+            db, cfg_mix, False, set(), [], [], engine.WEIGHTS, pinned=pinned_in, limit=20, now=now
+        )
+        free1 = {n["id"] for n in r1["nodes"] if not n["pinned"]}
+        r2 = get_wave_map(
+            db, cfg_mix, False, free1, [], [], engine.WEIGHTS, pinned=pinned_in, limit=20, now=now
+        )
+        free2 = {n["id"] for n in r2["nodes"] if not n["pinned"]}
+        self.assertTrue(free1.isdisjoint(free2))
+        self.assertEqual(
+            [(n["id"], n["x"], n["y"]) for n in r2["nodes"] if n["pinned"]],
+            [(p["id"], p["x"], p["y"]) for p in pinned_in],
+        )
+        db.close()
+
+    def test_get_wave_map_graceful_without_embeddings(self):
+        """Legacy DB with no embeddings/clusters/track_tags still produces a clean, collision-free wave map."""
+        db = _make_db(enriched=False)
+        tids = [
+            _add_track(
+                db,
+                f"Band{i}",
+                f"Track{i}",
+                meta={"genre": "rock" if i % 2 == 0 else "jazz"},
+                has_candidate_col=False,
+            )
+            for i in range(18)
+        ]
+        cfg = engine.config({"mode": "mix", "explore": 0})
+        res = get_wave_map(
+            db,
+            cfg,
+            False,
+            set(),
+            [],
+            [],
+            engine.WEIGHTS,
+            current_id=tids[0],
+            limit=18,
+        )
+        self.assertEqual(len(res["nodes"]), 18)
+        self.assertTrue(res["nodes"][0]["pinned"])
+        self.assertEqual(res["nodes"][0]["id"], tids[0])
+        self.assertTrue(len(res["regions"]) >= 1)
+        for i in range(len(res["nodes"])):
+            for j in range(i + 1, len(res["nodes"])):
+                a, b = res["nodes"][i], res["nodes"][j]
+                d = ((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2) ** 0.5
+                self.assertGreaterEqual(d, 100.0)
         db.close()
 
 

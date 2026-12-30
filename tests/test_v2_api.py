@@ -467,6 +467,61 @@ class TestV2API(unittest.TestCase):
             self.assertEqual(pf["archived"], 1)
             self.assertIn("status", pf)
 
+    def test_wave_map_endpoint_and_pinned_preservation(self):
+        tracks = [
+            {
+                "artist": f"Artist {i % 6}",
+                "title": f"Song {i}",
+                "genre": "rock, synth" if i % 2 == 0 else "ambient, chill",
+                "energy": 0.85 if i % 2 == 0 else 0.25,
+                "valence": 0.4 if i % 2 == 0 else 0.7,
+            }
+            for i in range(1, 19)
+        ]
+        self.post("import", text=json.dumps(tracks), name="Wave Pool")
+        self.post("vibes/rebuild")
+
+        first = self.post(
+            "map/wave",
+            cfg={"mode": "mix", "explore": 0, "spacing": 0},
+            audio=False,
+            artistLimit=2,
+            limit=12,
+        )
+        self.assertEqual(first["mode"], "mix")
+        self.assertIn("nodes", first)
+        self.assertIn("regions", first)
+        self.assertIn("vibe", first)
+        self.assertTrue(len(first["nodes"]) >= 6)
+        n0 = first["nodes"][0]
+        for key in ("id", "x", "y", "pinned", "track"):
+            self.assertIn(key, n0)
+        self.assertEqual(n0["track"]["id"], n0["id"])
+
+        # Pin first 3 nodes at exact custom coordinates and refresh in Discover mode
+        pinned = [
+            {"id": first["nodes"][0]["id"], "x": 700.0, "y": 340.0},
+            {"id": first["nodes"][1]["id"], "x": 850.5, "y": 240.5},
+            {"id": first["nodes"][2]["id"], "x": 980.0, "y": 290.0},
+        ]
+        second = self.post(
+            "map/wave",
+            cfg={"mode": "new", "explore": 0.2, "spacing": 0},
+            audio=False,
+            currentId=pinned[0]["id"],
+            pinned=pinned,
+            artistLimit=2,
+            limit=12,
+        )
+        self.assertEqual(second["mode"], "new")
+        by_id = {n["id"]: n for n in second["nodes"]}
+        for p in pinned:
+            self.assertIn(p["id"], by_id)
+            self.assertTrue(by_id[p["id"]]["pinned"])
+            self.assertAlmostEqual(by_id[p["id"]]["x"], p["x"], places=2)
+            self.assertAlmostEqual(by_id[p["id"]]["y"], p["y"], places=2)
+            self.assertEqual(by_id[p["id"]]["track"]["id"], p["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

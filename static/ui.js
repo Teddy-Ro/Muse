@@ -231,6 +231,16 @@ let mapCleanup = null
 let loadingCurrent = false
 let customPresetVector = null
 let customPresetLabel = ''
+let mapNodes = []
+let mapRegions = []
+let mapRoute = []
+let mapDrawing = false
+let mapArtistLimit = 2
+let mapSearchText = ''
+let mapDesktopPlayer = true
+
+const ROUTE_SVG = `<svg class="i route" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M8 18h10a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h10"/></svg>`
+const UNDO_SVG = `<svg class="i undo" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v7h7M3 12l5-5a8 8 0 1 1 1 12"/></svg>`
 
 const preparingIds = new Set()
 const failedIds = new Set()
@@ -451,7 +461,7 @@ function syncListenQueueAndVibe() {
 }
 
 function syncAmbient() {
-  if (page !== 'listen' && current?.cover) {
+  if (page !== 'listen' && page !== 'map' && current?.cover) {
     ambientEl.className = 'ambient-blur'
     ambientEl.innerHTML = `<div class="ambient-blur-img" style="${coverStyle(current.cover)}"></div>`
   } else {
@@ -492,7 +502,18 @@ function renderSidebar() {
         ? `<div class="rail-empty-note">Pin a playlist to keep it here</div>`
         : '')
 
-  $('#side').innerHTML = `<div class="rail-head">${brandMark(true)}</div>
+  const mapSideMini =
+    page === 'map' && current && !mapDesktopPlayer
+      ? `<div class="rail-map-mini">
+          <button class="rail-map-mini-song" data-act="mapExpandPlayer" title="Развернуть плеер">
+            ${coverEl(current)}
+            <span class="grow"><b class="ellipsis">${e(current.title)}</b><small class="ellipsis">${e(current.artist)}</small></span>
+          </button>
+          <button class="icon-btn solid" data-act="pause" aria-label="${!audio.paused ? 'Pause' : 'Play'}">${icon(preparingIds.has(current.id) || (loadingCurrent && audio.paused) ? 'loader' : audio.paused ? 'play' : 'pause', preparingIds.has(current.id) || (loadingCurrent && audio.paused) ? 'spin' : '')}</button>
+        </div>`
+      : ''
+
+  $('#side').innerHTML = `<div class="rail-head">${brandMark(true)}<button class="icon-btn map-rail-dismiss" data-act="mapCloseDrawer" title="Закрыть">${icon('x')}</button></div>
     <button class="rail-search ${page === 'search' ? 'selected' : ''}" data-act="go" data-id="search" aria-label="Search">${icon('search')}<span>Search</span><kbd class="kbd">${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
     <nav class="rail-nav" aria-label="Main navigation">${navHtml}${mobileSearch}</nav>
     <div class="rail-playlists">
@@ -505,6 +526,7 @@ function renderSidebar() {
       </div>
       ${plHtml}
     </div>
+    ${mapSideMini}
     <div class="rail-bottom">
       <button class="rail-btn" data-act="import">${icon('plus')}<span>Add music</span></button>
       <button class="rail-btn ${page === 'settings' ? 'selected' : ''}" data-act="go" data-id="settings">${icon('settings')}<span>Settings</span></button>
@@ -598,7 +620,10 @@ function syncPlaybackUI() {
   syncAmbient()
   renderMiniPlayer()
   if (page === 'listen') renderListen()
-  else syncCurrentRows()
+  else if (page === 'map') {
+    window.__museMapSync?.()
+    if (!mapDesktopPlayer) renderSidebar()
+  } else syncCurrentRows()
 }
 
 function positionQueueAtCurrent(smooth = false) {
@@ -1056,485 +1081,923 @@ function renderFlowPage() {
   }
 }
 
-// --- Screen 2b: Interactive 2D Song Map ---
+// --- Screen 2b: Interactive Wave Recommendation Map (design/map/references) ---
+function mapBubbleStyle(t, clusterId) {
+  if (t.cover) return `background-image:url('${e(t.cover)}')`
+  const col = vibeColor(clusterId ?? t.id)
+  const col2 = vibeColor((clusterId ?? t.id) + 5)
+  return `background:radial-gradient(circle at 32% 28%, ${col}55, ${col2}26 58%, #101013 100%)`
+}
+
+function mapMonogram(t) {
+  const parts = String(t.artist || t.title || '?')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
+  return (parts[0] || '?').slice(0, 2).toUpperCase()
+}
+
 async function renderMapPage() {
   if (mapCleanup) {
     mapCleanup()
     mapCleanup = null
   }
   const reqGen = ++gen
-  $('#view').innerHTML = `${renderTopbar('Карта', 'Загрузка…', `<button class="btn ghost" data-act="rebuildMap">${icon('refresh-cw')}<span>Пересобрать</span></button>`)}
-    <div class="page-body"><div class="scroll-sentinel">${icon('loader', 'spin')}<span>Строим карту треков…</span></div></div>`
-  const data = await api('map')
-  if (reqGen !== gen || page !== 'map') return
-  mapData = data || { points: [], clusters: [] }
-  const points = mapData.points || []
-  const clusters = mapData.clusters || []
-  if (mapSelected && !points.some((p) => p.id === mapSelected.id)) mapSelected = null
+  const mobileMQ = window.matchMedia('(max-width:760px)')
+  let zoom = 1
+  let dx = 0
+  let dy = 0
+  let scale = 1
+  let screenNodes = new Map()
+  let drag = null
+  let suppressClickUntil = 0
+  let filterOpen = false
+  let queueOpen = false
+  let loadingMap = false
+  let prevFreeIds = []
 
-  $('#view').innerHTML = `${renderTopbar(
-    'Карта',
-    `${points.length} треков · ${clusters.length} вайбов`,
-    `<button class="btn ghost" data-act="mapResetView">${icon('rotate-ccw')}<span>Сбросить вид</span></button><button class="btn ghost" data-act="rebuildMap">${icon('refresh-cw')}<span>Пересобрать</span></button>`,
-  )}
-    <div class="page-body map-page-body">
-      ${
-        points.length
-          ? `<div class="map-stage" id="mapStage">
-              <canvas id="songMapCanvas"></canvas>
-              <div class="map-controls">
-                <button class="icon-btn" id="mapZoomIn" title="Приблизить" aria-label="Приблизить">${icon('plus')}</button>
-                <button class="icon-btn" id="mapZoomOut" title="Отдалить" aria-label="Отдалить">${icon('minus')}</button>
-                <button class="icon-btn" id="mapZoomReset" title="Сбросить масштаб" aria-label="Сбросить масштаб">${icon('scan')}</button>
-              </div>
-              <div id="mapTooltip" class="map-tooltip" hidden></div>
-              <div id="mapSelectedBar" class="map-selected-bar" hidden></div>
-            </div>
-            <div class="map-legend-wrap">
-              <div class="section-head"><strong>Вайбы на карте</strong><span class="kicker">Клик по чипу запускает Поток</span></div>
-              <div class="map-legend" id="mapLegend">
-                ${clusters
-                  .map(
-                    (cl, idx) => `<button class="map-legend-chip" data-act="launchVibe" data-id="${cl.id}" data-map-cluster="${cl.id}">
-                      <i class="vibe-dot" style="background:${vibeColor(cl.color_idx ?? idx)}"></i>
-                      <span>${e(cl.name)}</span>
-                      <span class="mono faint">${cl.count}</span>
-                    </button>`,
-                  )
-                  .join('')}
-              </div>
-            </div>`
-          : `<div class="empty-clean">
-              <span class="kicker">2D Карта</span>
-              <h3>Пока нет точек на карте</h3>
-              <p>Добавьте треки в библиотеку или пересоберите вайбы, чтобы увидеть 2D-карту вашей музыки.</p>
-              <div class="wrap">
-                <button class="btn primary" data-act="rebuildMap">${icon('sparkles')}<span>Построить карту</span></button>
-                <button class="btn" data-act="import">${icon('plus')}<span>Add music</span></button>
-              </div>
-            </div>`
-      }
-    </div>`
+  const modeOrder = [
+    ['mix', 'Flow', 'audio-lines', 'Знакомые и новые треки'],
+    ['new', 'Discover', 'compass', 'Новые треки в вашем вкусе'],
+    ['forgotten', 'Forgotten', 'history', 'Давно не слушали'],
+    ['venture', 'Explore', 'orbit', 'Необычные исполнители и жанры'],
+  ]
 
-  if (!points.length) return
-  initSongMapCanvas(points, clusters)
-}
+  $('#view').innerHTML = `<div class="wmap-root" id="wmapRoot">
+    <div class="wmap-stage" id="wmapStage">
+      <header class="wmap-header">
+        <button class="wmap-menu-btn" id="wmapMenuBtn" title="Меню" aria-label="Меню">${icon('menu')}</button>
+        <div class="wmap-waves" id="wmapWaves" role="group" aria-label="Режим волны">
+          ${modeOrder
+            .map(
+              ([k, label, ic, tip]) =>
+                `<button class="${c.mode === k ? 'chosen' : ''}" data-map-mode="${k}" title="${e(tip)}" aria-pressed="${c.mode === k}">${icon(ic)}<span>${label}</span></button>`,
+            )
+            .join('')}
+        </div>
+        <label class="wmap-search" id="wmapSearchBox">
+          ${icon('search')}
+          <input id="wmapSearchInput" type="search" value="${e(mapSearchText)}" placeholder="Поиск по карте" aria-label="Поиск по карте">
+        </label>
+        <button class="wmap-head-btn" id="wmapRefresh" title="Обновить свободные треки, сохранив маршрут">${icon('shuffle')}<span>Обновить карту</span></button>
+        <button class="wmap-head-btn ${mapArtistLimit !== 2 || c.source === 'vibe' || c.source === 'preset' ? 'on' : ''}" id="wmapFilterBtn" title="Фильтры">${icon('sliders-horizontal')}<span>Фильтры</span></button>
+      </header>
 
-function initSongMapCanvas(points, clusters) {
-  const stage = $('#mapStage')
-  const canvas = $('#songMapCanvas')
-  const tooltip = $('#mapTooltip')
-  const selectedBar = $('#mapSelectedBar')
-  if (!stage || !canvas) return
-  const ctx = canvas.getContext('2d')
+      <div id="wmapWorld" class="wmap-world"></div>
+      <div id="wmapEmpty" class="wmap-empty" hidden>
+        <p id="wmapEmptyText">Нет подходящих треков для карты</p>
+        <button class="btn primary" id="wmapResetBtn">Сбросить фильтры</button>
+      </div>
+      <div id="wmapHint" class="wmap-hint" hidden></div>
+      <div id="wmapVibeSlot" class="wmap-vibe-slot">${renderLiveVibeChip()}</div>
 
-  const clusterInfo = new Map()
-  clusters.forEach((cl, idx) => {
-    clusterInfo.set(cl.id, { ...cl, color: vibeColor(cl.color_idx ?? idx) })
-  })
-
-  // Normalize coordinate bounds cleanly into [-0.92, 0.92]
-  let minX = Infinity
-  let maxX = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  for (const p of points) {
-    if (p.x < minX) minX = p.x
-    if (p.x > maxX) maxX = p.x
-    if (p.y < minY) minY = p.y
-    if (p.y > maxY) maxY = p.y
-  }
-  const spanX = Math.max(1e-6, maxX - minX)
-  const spanY = Math.max(1e-6, maxY - minY)
-  const midX = (minX + maxX) / 2
-  const midY = (minY + maxY) / 2
-  const normSpan = Math.max(spanX, spanY) / 2
-
-  const pts = points.map((p) => ({
-    ...p,
-    nx: (p.x - midX) / normSpan,
-    ny: (p.y - midY) / normSpan,
-    color: clusterInfo.get(p.cluster_id)?.color || '#888888',
-    clusterName: clusterInfo.get(p.cluster_id)?.name || 'Без вайба',
-  }))
-
-  // Compute cluster centroids for subtle canvas labels
-  const centroids = []
-  const byCluster = new Map()
-  for (const p of pts) {
-    if (p.cluster_id == null) continue
-    let g = byCluster.get(p.cluster_id)
-    if (!g) {
-      g = { sx: 0, sy: 0, n: 0, info: clusterInfo.get(p.cluster_id) }
-      byCluster.set(p.cluster_id, g)
-    }
-    g.sx += p.nx
-    g.sy += p.ny
-    g.n += 1
-  }
-  for (const g of byCluster.values()) {
-    if (g.n > 0 && g.info) {
-      centroids.push({
-        id: g.info.id,
-        name: g.info.name,
-        color: g.info.color,
-        nx: g.sx / g.n,
-        ny: g.sy / g.n,
-        count: g.n,
-      })
-    }
-  }
-
-  let width = 800
-  let height = 520
-  let dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const cam = { x: 0, y: 0, scale: 1 }
-  let hovered = null
-  let focusCluster = null
-  let dragging = false
-  let moved = false
-  let dragStartX = 0
-  let dragStartY = 0
-  let camStartX = 0
-  let camStartY = 0
-  let rafId = 0
-
-  const baseR = () => Math.min(width, height) * 0.42
-  const toScreen = (nx, ny) => {
-    const r = baseR() * cam.scale
-    return [width / 2 + (nx - cam.x) * r, height / 2 - (ny - cam.y) * r]
-  }
-  const toWorld = (sx, sy) => {
-    const r = baseR() * cam.scale
-    return [cam.x + (sx - width / 2) / r, cam.y - (sy - height / 2) / r]
-  }
-
-  function renderSelectedBar() {
-    if (!selectedBar) return
-    if (!mapSelected) {
-      selectedBar.hidden = true
-      return
-    }
-    const pt = pts.find((p) => p.id === mapSelected.id) || mapSelected
-    selectedBar.hidden = false
-    selectedBar.innerHTML = `<div class="map-sel-meta">
-        <span class="vibe-dot" style="background:${pt.color || '#e63946'}"></span>
-        <div class="grow">
-          <b class="ellipsis">${e(pt.title)}</b>
-          <small class="ellipsis">${e(pt.artist)} · ${e(pt.clusterName || '')}</small>
+      <div class="wmap-tools">
+        <div class="wmap-group">
+          <button id="wmapDraw" class="wmap-draw ${mapDrawing ? 'on' : ''}">${ROUTE_SVG}<span>${mapDrawing ? 'Готово' : 'Маршрут'}</span></button>
+          <button id="wmapUndo" title="Убрать последний трек" aria-label="Убрать последний трек">${UNDO_SVG}</button>
+          <button id="wmapClear" title="Очистить маршрут" aria-label="Очистить маршрут">${icon('trash-2')}</button>
+        </div>
+        <div class="wmap-group">
+          <button id="wmapMinus" title="Отдалить" aria-label="Отдалить">${icon('minus')}</button>
+          <button id="wmapScale" class="wmap-scale" title="Сбросить масштаб">100%</button>
+          <button id="wmapPlus" title="Приблизить" aria-label="Приблизить">${icon('plus')}</button>
+          <button id="wmapFocus" class="wmap-focus" title="К текущему треку" aria-label="К текущему треку">${icon('scan')}</button>
         </div>
       </div>
-      <div class="flex">
-        <button class="btn primary" data-act="mapPlay" data-id="${pt.id}">${icon('play')}<span>Играть</span></button>
-        <button class="btn" data-act="mapFlowTrack" data-id="${pt.id}">${icon('radio')}<span>Поток от трека</span></button>
-        ${ib('mapClearSel', 'x', 'Скрыть')}
+
+      <aside id="wmapFilters" class="wmap-panel wmap-filters" hidden></aside>
+      <aside id="wmapQueuePanel" class="wmap-panel wmap-queue" hidden></aside>
+    </div>
+
+    <footer id="wmapFooter" class="wmap-footer" ${!mobileMQ.matches && !mapDesktopPlayer ? 'hidden' : ''}></footer>
+  </div>`
+
+  const stage = $('#wmapStage')
+  const world = $('#wmapWorld')
+  const hint = $('#wmapHint')
+  const emptyEl = $('#wmapEmpty')
+  const filtersPanel = $('#wmapFilters')
+  const queuePanel = $('#wmapQueuePanel')
+  const footer = $('#wmapFooter')
+  const searchInp = $('#wmapSearchInput')
+
+  function nodeMap() {
+    return new Map(mapNodes.map((n) => [n.id, n]))
+  }
+
+  function syncRouteFromQueue() {
+    const byId = nodeMap()
+    const valid = []
+    const seen = new Set()
+    if (current) seen.add(current.id)
+    for (const q of queue) {
+      if (q && byId.has(q.id) && !seen.has(q.id)) {
+        seen.add(q.id)
+        valid.push(q.id)
+      }
+    }
+    mapRoute = valid
+  }
+
+  function syncRouteToQueue() {
+    const byId = nodeMap()
+    const flowCtx = { type: 'flow', name: 'Карта · ' + modes[c.mode][0], id: c.mode }
+    const nextTracks = []
+    for (const tid of mapRoute) {
+      const tr = byId.get(tid)?.track || lookup.get(tid)
+      if (tr) nextTracks.push(tagSource({ ...tr, queuedByUser: true }, flowCtx))
+    }
+    queue = nextTracks
+    remember(queue)
+    prefetchQueue()
+  }
+
+  function buildPinnedPayload() {
+    const byId = nodeMap()
+    const pinned = []
+    const seen = new Set()
+    if (current) {
+      const existing = byId.get(current.id)
+      pinned.push({
+        id: current.id,
+        x: existing ? existing.x : 700,
+        y: existing ? existing.y : 340,
+      })
+      seen.add(current.id)
+    }
+    for (const tid of mapRoute) {
+      if (seen.has(tid)) continue
+      const existing = byId.get(tid)
+      if (existing) {
+        pinned.push({ id: tid, x: existing.x, y: existing.y })
+        seen.add(tid)
+      }
+    }
+    return pinned
+  }
+
+  function transform() {
+    if (!stage || !world) return
+    const w = stage.clientWidth || 1000
+    const h = stage.clientHeight || 600
+    scale = Math.min(w / 1400, Math.max(300, h - 132) / 680) * zoom
+    if (mobileMQ.matches) {
+      scale = Math.min(0.79, Math.max(0.47, (h - 104) / 900), w / 600) * zoom
+    }
+    world.style.transform = `translate(${dx}px,${dy}px) scale(${scale})`
+    const scEl = $('#wmapScale')
+    if (scEl) scEl.textContent = Math.round(zoom * 100) + '%'
+  }
+
+  function centerOn(id) {
+    const pt = screenNodes.get(id) || [700, 340]
+    dx = (700 - pt[0]) * scale
+    dy = (340 - pt[1]) * scale
+    transform()
+  }
+
+  function resetView() {
+    zoom = 1
+    dx = 0
+    dy = 0
+    transform()
+    if (mobileMQ.matches && current && screenNodes.has(current.id)) centerOn(current.id)
+  }
+
+  function magnify(factor, ox = 0, oy = 0) {
+    const old = zoom
+    zoom = Math.max(0.55, Math.min(2.5, zoom * factor))
+    dx = ox + ((dx - ox) * zoom) / old
+    dy = oy + ((dy - oy) * zoom) / old
+    transform()
+  }
+
+  function renderFilterPanel() {
+    if (!filtersPanel) return
+    const allVibes = vibesList.length ? vibesList : state.vibes || []
+    const presets = state.clapPresets || []
+    const curVal =
+      c.source === 'vibe'
+        ? `vibe:${c.seed}`
+        : c.source === 'preset' && c.seed !== 'custom'
+          ? `preset:${c.seed}`
+          : 'all'
+    filtersPanel.innerHTML = `<h3>Фильтры<button id="wmapCloseFilters" class="icon-btn" title="Закрыть">${icon('x')}</button></h3>
+      <label class="wmap-filter-label"><span>Треков одного артиста</span><b id="wmapArtistAmt">${mapArtistLimit}</b></label>
+      <input id="wmapDensity" type="range" min="1" max="5" step="1" value="${mapArtistLimit}">
+      <div class="wmap-ends"><span>1</span><span>5</span></div>
+      <label class="field" style="margin-top:14px">Источник / Настроение
+        <select id="wmapSourceSel" class="compact-select">
+          <option value="all" ${curVal === 'all' ? 'selected' : ''}>Вся волна</option>
+          ${
+            allVibes.length
+              ? `<optgroup label="Мои вайбы">${allVibes
+                  .map(
+                    (v) =>
+                      `<option value="vibe:${v.id}" ${curVal === `vibe:${v.id}` ? 'selected' : ''}>${e(v.name)} (${v.count || 0})</option>`,
+                  )
+                  .join('')}</optgroup>`
+              : ''
+          }
+          ${
+            presets.length
+              ? `<optgroup label="Настроения (CLAP)">${presets
+                  .map(
+                    (p) =>
+                      `<option value="preset:${e(p.id)}" ${curVal === `preset:${p.id}` ? 'selected' : ''}>${e(p.name)}</option>`,
+                  )
+                  .join('')}</optgroup>`
+              : ''
+          }
+        </select>
+      </label>
+      <div class="wrap" style="margin-top:16px">
+        <button class="btn" id="wmapRestoreFilters" style="width:100%">Сбросить</button>
       </div>`
-  }
 
-  function draw() {
-    rafId = 0
-    ctx.save()
-    ctx.scale(dpr, dpr)
-    ctx.clearRect(0, 0, width, height)
-
-    // Subtle dark editorial backdrop grid
-    ctx.fillStyle = '#070707'
-    ctx.fillRect(0, 0, width, height)
-
-    const [cx0, cy0] = toScreen(0, 0)
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)'
-    ctx.lineWidth = 1
-    for (const ring of [0.35, 0.7, 1.05]) {
-      ctx.beginPath()
-      ctx.arc(cx0, cy0, ring * baseR() * cam.scale, 0, Math.PI * 2)
-      ctx.stroke()
-    }
-    ctx.beginPath()
-    ctx.moveTo(0, cy0)
-    ctx.lineTo(width, cy0)
-    ctx.moveTo(cx0, 0)
-    ctx.lineTo(cx0, height)
-    ctx.stroke()
-
-    // Soft cluster halos
-    for (const cItem of centroids) {
-      if (focusCluster !== null && cItem.id !== focusCluster) continue
-      const [sx, sy] = toScreen(cItem.nx, cItem.ny)
-      const rad = Math.max(36, Math.min(180, 68 * Math.sqrt(cam.scale)))
-      const grad = ctx.createRadialGradient(sx, sy, 2, sx, sy, rad)
-      grad.addColorStop(0, cItem.color + '24')
-      grad.addColorStop(1, cItem.color + '00')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.arc(sx, sy, rad, 0, Math.PI * 2)
-      ctx.fill()
-    }
-
-    // Points
-    const baseSize = Math.max(2.6, Math.min(5.2, 3.2 + Math.log2(Math.max(1, cam.scale)) * 0.75))
-    for (const p of pts) {
-      const [sx, sy] = toScreen(p.nx, p.ny)
-      if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) continue
-      const isCur = current?.id === p.id
-      const isSel = mapSelected?.id === p.id
-      const isHov = hovered?.id === p.id
-      const dimmed = focusCluster !== null && p.cluster_id !== focusCluster
-      let r = baseSize + (p.liked ? 1.15 : 0)
-      if (isCur || isSel || isHov) r += 2.6
-
-      ctx.globalAlpha = dimmed ? 0.14 : p.candidate ? 0.45 : p.liked ? 0.96 : 0.76
-      ctx.beginPath()
-      ctx.arc(sx, sy, r, 0, Math.PI * 2)
-      if (p.candidate) {
-        ctx.strokeStyle = p.color
-        ctx.lineWidth = 1.4
-        ctx.stroke()
-      } else {
-        ctx.fillStyle = p.color
-        ctx.fill()
+    const closeBtn = $('#wmapCloseFilters')
+    if (closeBtn) closeBtn.onclick = () => closePanels()
+    const slider = $('#wmapDensity')
+    if (slider) {
+      slider.oninput = () => {
+        mapArtistLimit = Number(slider.value)
+        const amt = $('#wmapArtistAmt')
+        if (amt) amt.textContent = String(mapArtistLimit)
       }
-      if (isCur || isSel || isHov) {
-        ctx.globalAlpha = 1
-        ctx.beginPath()
-        ctx.arc(sx, sy, r + 3, 0, Math.PI * 2)
-        ctx.strokeStyle = isCur ? '#ffffff' : '#f4f3ef'
-        ctx.lineWidth = isCur ? 2 : 1.5
-        ctx.stroke()
+      slider.onchange = () => run(() => fetchWaveMap())
+    }
+    const sel = $('#wmapSourceSel')
+    if (sel) {
+      sel.onchange = () =>
+        run(async () => {
+          const val = sel.value
+          if (val === 'all') {
+            c.source = 'all'
+            c.seed = ''
+          } else if (val.startsWith('vibe:')) {
+            c.source = 'vibe'
+            c.seed = val.slice(5)
+          } else if (val.startsWith('preset:')) {
+            c.source = 'preset'
+            c.seed = val.slice(7)
+          }
+          await save()
+          await fetchWaveMap()
+        })
+    }
+    const restoreBtn = $('#wmapRestoreFilters')
+    if (restoreBtn) {
+      restoreBtn.onclick = () =>
+        run(async () => {
+          mapArtistLimit = 2
+          mapSearchText = ''
+          if (searchInp) searchInp.value = ''
+          c.source = 'all'
+          c.seed = ''
+          await save()
+          closePanels()
+          await fetchWaveMap()
+        })
+    }
+  }
+
+  function renderQueuePanel() {
+    if (!queuePanel) return
+    const byId = nodeMap()
+    const items = queue.map((t) => byId.get(t.id)?.track || t)
+    queuePanel.innerHTML = `<h3>Очередь · ${items.length}<button id="wmapCloseQueue" class="icon-btn" title="Закрыть">${icon('x')}</button></h3>
+      ${
+        items.length
+          ? `<div class="wmap-qlist">${items
+              .map(
+                (tr, i) => `<div class="wmap-qrow" data-qidx="${i}">
+                  <button class="wmap-qpick" data-qplay="${tr.id}">
+                    <span class="wmap-qnum">${i + 1}</span>
+                    ${coverEl(tr)}
+                    <span class="wmap-qmeta"><b class="ellipsis">${e(tr.title)}</b><small class="ellipsis">${e(tr.artist)}</small></span>
+                  </button>
+                  <button class="icon-btn wmap-qdel" data-qdel="${i}" title="Убрать из маршрута">${icon('x')}</button>
+                </div>`,
+              )
+              .join('')}</div>`
+          : `<p class="muted" style="margin:6px 0 4px">Зажмите кружок и проведите по другим трекам, чтобы нарисовать маршрут.</p>`
+      }`
+    const closeBtn = $('#wmapCloseQueue')
+    if (closeBtn) closeBtn.onclick = () => closePanels()
+    queuePanel.onclick = (ev) => {
+      const del = ev.target.closest('[data-qdel]')
+      if (del) {
+        const idx = Number(del.dataset.qdel)
+        const removed = queue[idx]
+        if (removed) {
+          queue.splice(idx, 1)
+          mapRoute = mapRoute.filter((id) => id !== removed.id)
+          renderWorld()
+          renderFooter()
+          renderQueuePanel()
+        }
+        return
       }
-    }
-
-    // Cluster labels
-    ctx.globalAlpha = 1
-    ctx.font = '600 11.5px Manrope, system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    for (const cItem of centroids) {
-      const [sx, sy] = toScreen(cItem.nx, cItem.ny)
-      if (sx < 24 || sx > width - 24 || sy < 16 || sy > height - 16) continue
-      const dimmed = focusCluster !== null && cItem.id !== focusCluster
-      ctx.globalAlpha = dimmed ? 0.25 : 0.92
-      const label = cItem.name.length > 24 ? cItem.name.slice(0, 23) + '…' : cItem.name
-      const tw = ctx.measureText(label).width
-      const pw = tw + 18
-      const ph = 22
-      ctx.fillStyle = 'rgba(10, 10, 10, 0.78)'
-      ctx.strokeStyle = cItem.color + '88'
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.roundRect(sx - pw / 2, sy - ph / 2 - 14, pw, ph, 4)
-      ctx.fill()
-      ctx.stroke()
-      ctx.fillStyle = '#f4f3ef'
-      ctx.fillText(label, sx, sy - 14)
-    }
-
-    ctx.restore()
-  }
-
-  function scheduleDraw() {
-    if (!rafId) rafId = requestAnimationFrame(draw)
-  }
-
-  function resize() {
-    const rect = stage.getBoundingClientRect()
-    width = Math.max(280, Math.floor(rect.width))
-    height = Math.max(360, Math.floor(rect.height))
-    dpr = Math.min(window.devicePixelRatio || 1, 2)
-    canvas.width = Math.floor(width * dpr)
-    canvas.height = Math.floor(height * dpr)
-    canvas.style.width = width + 'px'
-    canvas.style.height = height + 'px'
-    scheduleDraw()
-  }
-
-  function findHit(mx, my) {
-    let best = null
-    let bestD2 = 15 * 15
-    for (const p of pts) {
-      if (focusCluster !== null && p.cluster_id !== focusCluster) continue
-      const [sx, sy] = toScreen(p.nx, p.ny)
-      const dx = sx - mx
-      const dy = sy - my
-      const d2 = dx * dx + dy * dy
-      if (d2 < bestD2) {
-        bestD2 = d2
-        best = p
+      const pick = ev.target.closest('[data-qplay]')
+      if (pick) {
+        const tid = Number(pick.dataset.qplay)
+        closePanels()
+        playNodeById(tid)
       }
     }
-    return best
   }
 
-  function updateTooltip(pt, mx, my) {
-    if (!tooltip) return
-    if (!pt) {
-      tooltip.hidden = true
-      return
+  function closePanels() {
+    filterOpen = false
+    queueOpen = false
+    if (filtersPanel) filtersPanel.hidden = true
+    if (queuePanel) queuePanel.hidden = true
+  }
+
+  function renderFooter() {
+    if (!footer) return
+    const showFooter = mobileMQ.matches || mapDesktopPlayer
+    footer.hidden = !showFooter
+    const t = current || mapNodes[0]?.track || null
+    const isPrep = Boolean(t && t.id === current?.id && (preparingIds.has(t.id) || (loadingCurrent && audio.paused)))
+    const isPlayingNow = Boolean(t && t.id === current?.id && !audio.paused && !isPrep)
+    const frac = t && t.id === current?.id ? fraction() : 0
+    const dur = t && t.id === current?.id ? audio.duration || t.meta?.duration || 0 : t?.meta?.duration || 0
+
+    footer.innerHTML = t
+      ? `<button class="wmap-song" id="wmapFooterSong" title="Показать на карте">
+          ${coverEl(t)}
+          <span class="wmap-song-meta"><b class="ellipsis">${e(t.title)}</b><small class="ellipsis">${e(t.artist)}</small></span>
+        </button>
+        <div class="wmap-controls">
+          ${availIcon(t, true)}
+          <button class="icon-btn ${t.disliked ? 'on' : ''}" data-act="${t.disliked ? 'restore' : 'dislike'}" data-id="${t.id}" title="Не нравится" aria-label="Не нравится">${icon('heart-off')}</button>
+          <button class="icon-btn solid" data-act="prev" title="Назад" aria-label="Назад" ${!past.length && audio.currentTime <= 4 ? 'disabled' : ''}>${icon('skip-back')}</button>
+          <button class="wmap-play-btn solid" data-act="${current ? 'pause' : 'mapPlayFirst'}" title="${isPrep ? 'Отменить загрузку' : isPlayingNow ? 'Пауза' : 'Играть'}" aria-label="${isPrep || isPlayingNow ? 'Пауза' : 'Играть'}">${icon(isPrep ? 'loader' : isPlayingNow ? 'pause' : 'play', isPrep ? 'spin' : '')}</button>
+          <button class="icon-btn solid" data-act="next" title="Дальше" aria-label="Дальше">${icon('skip-forward')}</button>
+          <button class="icon-btn ${t.liked ? 'liked on' : ''}" data-act="${t.liked ? 'unlike' : 'like'}" data-id="${t.id}" title="${t.liked ? 'Убрать лайк' : 'Нравится'}" aria-label="${t.liked ? 'Убрать лайк' : 'Нравится'}">${icon('heart')}</button>
+          <button class="icon-btn" data-act="menu" data-id="${t.id}" title="Ещё" aria-label="Ещё">${icon('ellipsis')}</button>
+        </div>
+        <div class="wmap-timeline">
+          <time id="mapElapsed">${isPrep ? '…' : fmtTime(t.id === current?.id ? audio.currentTime : 0)}</time>
+          <input type="range" id="mapSeek" min="0" max="1" step="0.001" value="${frac}" style="--pos:${frac * 100}%" aria-label="Позиция" ${!current || isPrep ? 'disabled' : ''}>
+          <time id="mapEnd">${fmtTime(dur)}</time>
+        </div>
+        <div class="wmap-end">
+          <button class="wmap-list-btn" id="wmapQueueBtn" title="Очередь">${icon('list-music')}<span>Очередь</span><b>${queue.length}</b></button>
+          <button class="icon-btn wmap-collapse-btn" id="wmapCollapseBtn" title="Свернуть плеер">${icon('chevron-down')}</button>
+        </div>`
+      : `<div class="wmap-song-empty muted">Нажмите на любой трек на карте, чтобы начать воспроизведение</div>
+        <div class="wmap-end"><button class="wmap-list-btn" id="wmapQueueBtn">${icon('list-music')}<span>Очередь</span><b>${queue.length}</b></button></div>`
+
+    const songBtn = $('#wmapFooterSong')
+    if (songBtn && t) songBtn.onclick = () => centerOn(t.id)
+    const seekEl = $('#mapSeek')
+    if (seekEl) {
+      seekEl.oninput = (ev) => {
+        if (current && Number.isFinite(audio.duration)) seek(audio, Number(ev.target.value) * audio.duration)
+      }
     }
-    tooltip.hidden = false
-    tooltip.innerHTML = `<b>${e(pt.artist)} — ${e(pt.title)}</b>
-      <small><i class="vibe-dot" style="background:${pt.color}"></i>${e(pt.clusterName)}${pt.liked ? ' · ♥' : ''}</small>`
-    const pad = 14
-    const left = Math.min(width - 230, Math.max(pad, mx + 14))
-    const top = Math.max(pad, my - 56)
-    tooltip.style.left = left + 'px'
-    tooltip.style.top = top + 'px'
+    const qBtn = $('#wmapQueueBtn')
+    if (qBtn) {
+      qBtn.onclick = () => {
+        const was = queueOpen
+        closePanels()
+        queueOpen = !was
+        if (queuePanel) {
+          queuePanel.hidden = !queueOpen
+          if (queueOpen) renderQueuePanel()
+        }
+      }
+    }
+    const colBtn = $('#wmapCollapseBtn')
+    if (colBtn) {
+      colBtn.onclick = () => {
+        mapDesktopPlayer = false
+        renderFooter()
+        renderSidebar()
+        transform()
+      }
+    }
+  }
+
+  function playNodeById(tid) {
+    const byId = nodeMap()
+    const node = byId.get(tid)
+    const tr = node?.track || lookup.get(tid)
+    if (!tr) return
+    if (!tr.playable && !state.canDownload) {
+      return toast('Нет аудио для трека — включите источники в настройках')
+    }
+    const flowCtx = { type: 'flow', name: 'Карта · ' + modes[c.mode][0], id: c.mode }
+    const idxInRoute = mapRoute.indexOf(tid)
+    if (idxInRoute >= 0) mapRoute.splice(idxInRoute, 1)
+    waveMode = true
+    playContext = flowCtx
+    syncRouteToQueue()
+    play(tagSource(tr, flowCtx), false)
+    renderWorld()
+    renderFooter()
+    const activeEl = world?.querySelector('.map-bubble.active')
+    if (activeEl && stage) {
+      const r = activeEl.getBoundingClientRect()
+      const b = stage.getBoundingClientRect()
+      if (
+        r.left < b.left + 20 ||
+        r.right > b.right - 20 ||
+        r.top < b.top + 20 ||
+        r.bottom > b.bottom - (mobileMQ.matches ? 128 : 60)
+      ) {
+        centerOn(tid)
+      }
+    }
+  }
+
+  function renderWorld() {
+    if (!world || !stage) return
+    if (hint) hint.hidden = true
+    const q = mapSearchText.trim().toLowerCase()
+    const stretch = mobileMQ.matches
+      ? 1
+      : Math.min(1.55, Math.max(1, ((stage.clientHeight - 132) * 1400) / (680 * Math.max(320, stage.clientWidth))))
+    const mapY = (y) => 340 + (y - 340) * stretch
+
+    screenNodes = new Map()
+    let matchCount = 0
+    const matchedIds = new Set()
+    for (const n of mapNodes) {
+      const tr = n.track
+      const matches = !q || `${tr.artist} ${tr.title}`.toLowerCase().includes(q)
+      if (matches) {
+        matchCount++
+        matchedIds.add(n.id)
+      }
+      const sx = mobileMQ.matches ? 360 + n.y : n.x
+      const sy = mobileMQ.matches ? 1040 - n.x : mapY(n.y)
+      screenNodes.set(n.id, [sx, sy])
+    }
+
+    if (emptyEl) {
+      emptyEl.hidden = mapNodes.length > 0 && (!q || matchCount > 0)
+      const txt = $('#wmapEmptyText')
+      if (txt) {
+        txt.textContent = loadingMap
+          ? 'Загружаем карту рекомендаций…'
+          : q
+            ? 'По запросу на карте ничего не найдено'
+            : 'Нет треков для отображения на карте'
+      }
+    }
+
+    // Curved red directional arrows along current -> mapRoute[0] -> mapRoute[1] -> ...
+    let linesHtml = ''
+    let prevId = current?.id ?? null
+    for (const tid of mapRoute) {
+      if (prevId != null && screenNodes.has(prevId) && screenNodes.has(tid)) {
+        const [x, y] = screenNodes.get(prevId)
+        const [u, v] = screenNodes.get(tid)
+        const cx = (x + u) / 2 + (v - y) * 0.17
+        const cy = (y + v) / 2 - (u - x) * 0.17
+        const angle = (Math.atan2(v - y, u - x) * 180) / Math.PI
+        linesHtml += `<path d="M${x.toFixed(1)} ${y.toFixed(1)} Q${cx.toFixed(1)} ${cy.toFixed(1)} ${u.toFixed(1)} ${v.toFixed(1)}" stroke="#ff5862" stroke-width="3" fill="none"/><path transform="translate(${((x + 2 * cx + u) / 4).toFixed(1)} ${((y + 2 * cy + v) / 4).toFixed(1)}) rotate(${angle.toFixed(1)})" d="M-4 -5L2 0L-4 5" stroke="#ff5862" stroke-width="3" fill="none"/>`
+      }
+      prevId = tid
+    }
+
+    const regionsHtml = mapRegions
+      .map((rg) => {
+        const rx = mobileMQ.matches ? 360 + rg.y : rg.x
+        const ry = mobileMQ.matches ? 1040 - rg.x : mapY(rg.y)
+        return `<span class="map-genre" style="left:${rx.toFixed(1)}px;top:${ry.toFixed(1)}px">${e(rg.name)}</span>`
+      })
+      .join('')
+
+    world.innerHTML = `<svg class="map-lines">${linesHtml}<path id="wmapTail" stroke="#ff5862" stroke-width="3" stroke-dasharray="6 7" fill="none"/></svg>${regionsHtml}`
+
+    const curPlaying = Boolean(current && !audio.paused && !preparingIds.has(current.id) && !(loadingCurrent && audio.paused))
+    const curPrep = Boolean(current && (preparingIds.has(current.id) || (loadingCurrent && audio.paused)))
+
+    for (const n of mapNodes) {
+      const tr = n.track
+      const [x, y] = screenNodes.get(n.id)
+      const isActive = current?.id === n.id
+      const routeNum = mapRoute.indexOf(n.id) + 1
+      const dimmed = Boolean(q && !matchedIds.has(n.id) && !isActive && !routeNum)
+      const fullName = `${tr.artist} — ${tr.title}`
+
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.dataset.id = String(n.id)
+      el.className = ['map-bubble', isActive ? 'active' : routeNum ? 'queued' : '', dimmed ? 'is-dimmed' : '']
+        .filter(Boolean)
+        .join(' ')
+      el.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;${mapBubbleStyle(tr, n.cluster_id)}`
+      el.setAttribute('aria-label', fullName)
+
+      let inner = tr.cover ? '' : `<span class="map-monogram">${e(mapMonogram(tr))}</span>`
+      if (isActive) {
+        inner += `<div class="map-bars">${curPrep ? icon('loader', 'spin') : curPlaying ? '<span></span><span></span><span></span>' : icon('play')}</div>
+          <div class="map-caption"><span>${e(tr.title)}<small>${e(tr.artist)}</small></span></div>`
+      }
+      if (routeNum) inner += `<b>${routeNum}</b>`
+      el.innerHTML = inner
+
+      el.onpointerenter = (ev) => {
+        if (ev.pointerType === 'touch' || isActive || drag || !hint) return
+        const r = el.getBoundingClientRect()
+        const sb = stage.getBoundingClientRect()
+        hint.textContent = fullName
+        hint.hidden = false
+        const half = hint.offsetWidth / 2 + 8
+        hint.style.left = Math.max(half, Math.min(stage.clientWidth - half, r.left - sb.left + r.width / 2)) + 'px'
+        hint.style.top = Math.max(54, r.top - sb.top - 14) + 'px'
+      }
+      el.onpointerleave = () => {
+        if (hint) hint.hidden = true
+      }
+      el.onclick = (ev) => {
+        ev.stopPropagation()
+        if (Date.now() < suppressClickUntil) return
+        if (mapDrawing) {
+          if (isActive) return toast('Маршрут начинается с текущего трека')
+          if (routeNum) mapRoute.splice(routeNum - 1, 1)
+          else mapRoute.push(n.id)
+          syncRouteToQueue()
+          renderWorld()
+          renderFooter()
+          if (queueOpen) renderQueuePanel()
+          return
+        }
+        if (isActive) pause()
+        else playNodeById(n.id)
+      }
+      world.append(el)
+    }
+
+    const undoBtn = $('#wmapUndo')
+    const clearBtn = $('#wmapClear')
+    if (undoBtn) undoBtn.disabled = !mapRoute.length
+    if (clearBtn) clearBtn.disabled = !mapRoute.length
+    const fBtn = $('#wmapFilterBtn')
+    if (fBtn) fBtn.classList.toggle('on', mapArtistLimit !== 2 || c.source === 'vibe' || c.source === 'preset')
+    const vibeSlot = $('#wmapVibeSlot')
+    if (vibeSlot) vibeSlot.innerHTML = renderLiveVibeChip()
+    $$('#wmapWaves [data-map-mode]').forEach((b) => {
+      const chosen = b.dataset.mapMode === c.mode
+      b.classList.toggle('chosen', chosen)
+      b.setAttribute('aria-pressed', String(chosen))
+    })
+  }
+
+  async function fetchWaveMap({ mode = null, avoidPrev = false, initial = false } = {}) {
+    if (mode) {
+      Object.assign(c, state.modes[mode], { mode })
+      await save()
+    }
+    const myGen = reqGen
+    loadingMap = true
+    const refBtn = $('#wmapRefresh')
+    if (refBtn) refBtn.disabled = true
+    const pinned = buildPinnedPayload()
+    const pinnedSet = new Set(pinned.map((p) => p.id))
+    const excludeIds = new Set(past.slice(-60).map((t) => t.id))
+    if (avoidPrev) {
+      for (const fid of prevFreeIds) {
+        if (!pinnedSet.has(fid)) excludeIds.add(fid)
+      }
+    }
+    try {
+      const res = await api('map/wave', {
+        cfg: c,
+        audio: Boolean(state.stats.playable || state.canDownload),
+        onDemand: Boolean(state.canDownload),
+        currentId: current?.id ?? null,
+        pinned,
+        exclude: [...excludeIds],
+        tail: recentIds(),
+        context,
+        artistLimit: mapArtistLimit,
+        limit: 34,
+        ...(c.source === 'preset' && Array.isArray(customPresetVector) ? { presetVector: customPresetVector } : {}),
+      })
+      if (myGen !== gen || page !== 'map') return
+      mapNodes = res.nodes || []
+      mapRegions = res.regions || []
+      if (res.vibe) liveVibe = res.vibe
+      remember(mapNodes.map((n) => n.track))
+      prevFreeIds = mapNodes.filter((n) => !n.pinned).map((n) => n.id)
+      // Preserve route order for any IDs still on the map
+      const validIds = new Set(mapNodes.map((n) => n.id))
+      mapRoute = mapRoute.filter((id) => validIds.has(id) && id !== current?.id)
+      if (initial && !mapRoute.length) syncRouteFromQueue()
+      renderWorld()
+      renderFooter()
+      if (queueOpen) renderQueuePanel()
+      if (initial) resetView()
+      else transform()
+    } finally {
+      loadingMap = false
+      if (refBtn && refBtn.isConnected) refBtn.disabled = false
+    }
+  }
+
+  // --- Pointer Events: Pan, Wheel Zoom, Press-and-Drag Route Chain + Backtrack ---
+  function toWorldPoint(ev) {
+    const box = world.getBoundingClientRect()
+    return [(ev.clientX - box.left) / (scale || 1), (ev.clientY - box.top) / (scale || 1)]
+  }
+
+  function traceSegment(to) {
+    const [a, b] = drag.last
+    const vx = to[0] - a
+    const vy = to[1] - b
+    const denom = vx * vx + vy * vy || 1
+    const hits = []
+    for (const [id, [x, y]] of screenNodes) {
+      const t = Math.max(0, Math.min(1, ((x - a) * vx + (y - b) * vy) / denom))
+      if (Math.hypot(x - a - t * vx, y - b - t * vy) <= 44) hits.push([t, id])
+    }
+    hits.sort((p, q) => p[0] - q[0])
+    let changed = false
+    for (const [, id] of hits) {
+      const end = mapRoute.at(-1) ?? current?.id
+      const previous = mapRoute.at(-2) ?? current?.id
+      if (mapRoute.length && drag.lastHit === end && id === previous) {
+        mapRoute.pop()
+        changed = true
+      } else if (id !== current?.id && !mapRoute.includes(id)) {
+        mapRoute.push(id)
+        changed = true
+      }
+      drag.lastHit = id
+    }
+    if (changed) {
+      syncRouteToQueue()
+      renderWorld()
+      renderFooter()
+      if (queueOpen) renderQueuePanel()
+    }
+    const tailEl = $('#wmapTail')
+    const anchorPt = screenNodes.get(mapRoute.at(-1) ?? current?.id)
+    if (tailEl && anchorPt) {
+      tailEl.setAttribute('d', `M${anchorPt[0].toFixed(1)} ${anchorPt[1].toFixed(1)} L${to[0].toFixed(1)} ${to[1].toFixed(1)}`)
+    }
+    drag.last = to
   }
 
   const onPointerDown = (ev) => {
-    dragging = true
-    moved = false
-    dragStartX = ev.clientX
-    dragStartY = ev.clientY
-    camStartX = cam.x
-    camStartY = cam.y
-    canvas.classList.add('is-dragging')
-    canvas.setPointerCapture?.(ev.pointerId)
+    if (drag || ev.button !== 0) return
+    if (ev.target.closest('header,aside,.wmap-tools,.wmap-empty,.wmap-vibe-slot')) return
+    const bubble = ev.target.closest('.map-bubble')
+    drag = {
+      id: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      dx,
+      dy,
+      last: toWorldPoint(ev),
+      lastHit: bubble ? Number(bubble.dataset.id) : null,
+      startBubble: bubble ? Number(bubble.dataset.id) : null,
+      trace: mapDrawing || Boolean(bubble),
+      moved: false,
+    }
   }
 
   const onPointerMove = (ev) => {
-    const rect = canvas.getBoundingClientRect()
-    const mx = ev.clientX - rect.left
-    const my = ev.clientY - rect.top
-    if (dragging) {
-      const dx = ev.clientX - dragStartX
-      const dy = ev.clientY - dragStartY
-      if (Math.hypot(dx, dy) > 4) moved = true
-      const r = baseR() * cam.scale
-      cam.x = camStartX - dx / r
-      cam.y = camStartY + dy / r
-      updateTooltip(null, mx, my)
-      scheduleDraw()
-      return
+    if (!drag || ev.pointerId !== drag.id) return
+    const mx = ev.clientX - drag.x
+    const my = ev.clientY - drag.y
+    if (!drag.moved) {
+      if (Math.hypot(mx, my) < 6) return
+      stage.setPointerCapture?.(ev.pointerId)
+      drag.moved = true
+      stage.classList.toggle('is-tracing', drag.trace)
+      if (hint) hint.hidden = true
+      if (drag.trace && drag.startBubble != null && drag.startBubble !== current?.id && !mapRoute.includes(drag.startBubble)) {
+        mapRoute.push(drag.startBubble)
+        syncRouteToQueue()
+        renderWorld()
+        renderFooter()
+      }
     }
-    const hit = findHit(mx, my)
-    if (hit !== hovered) {
-      hovered = hit
-      canvas.style.cursor = hit ? 'pointer' : 'grab'
-      scheduleDraw()
+    if (drag.trace) traceSegment(toWorldPoint(ev))
+    else {
+      dx = drag.dx + mx
+      dy = drag.dy + my
+      transform()
     }
-    updateTooltip(hit, mx, my)
   }
 
-  const onPointerUp = (ev) => {
-    if (!dragging) return
-    dragging = false
-    canvas.classList.remove('is-dragging')
-    if (!moved) {
-      const rect = canvas.getBoundingClientRect()
-      const hit = findHit(ev.clientX - rect.left, ev.clientY - rect.top)
-      if (hit) {
-        mapSelected = hit
-        renderSelectedBar()
-        scheduleDraw()
-        run(() => mapPlayTrack(hit.id))
+  const onPointerEnd = (ev) => {
+    if (!drag || drag.id !== ev.pointerId) return
+    if (ev.type === 'lostpointercapture' && ev.target !== stage) return
+    if (drag.moved) {
+      suppressClickUntil = Date.now() + 260
+      if (ev.type === 'pointerup' && drag.trace) traceSegment(toWorldPoint(ev))
+    }
+    drag = null
+    stage.classList.remove('is-tracing')
+    $('#wmapTail')?.removeAttribute('d')
+  }
+
+  const onWheel = (ev) => {
+    if (ev.target.closest('aside')) return
+    ev.preventDefault()
+    const sb = stage.getBoundingClientRect()
+    magnify(Math.exp(-ev.deltaY * 0.001), ev.clientX - sb.left - stage.clientWidth / 2, ev.clientY - sb.top - stage.clientHeight / 2)
+  }
+
+  const onContextMenu = (ev) => {
+    if (ev.target.closest('.map-bubble')) ev.preventDefault()
+  }
+
+  const onDocPointerDown = (ev) => {
+    if (!ev.target.closest('#wmapFilters,#wmapQueuePanel,#wmapFilterBtn,#wmapQueueBtn')) {
+      closePanels()
+    }
+  }
+
+  const onResize = () => {
+    renderWorld()
+    renderFooter()
+    transform()
+  }
+
+  const onMobileChange = () => {
+    renderWorld()
+    renderFooter()
+    resetView()
+  }
+
+  stage.addEventListener('pointerdown', onPointerDown)
+  stage.addEventListener('pointermove', onPointerMove)
+  stage.addEventListener('pointerup', onPointerEnd)
+  stage.addEventListener('pointercancel', onPointerEnd)
+  stage.addEventListener('lostpointercapture', onPointerEnd)
+  stage.addEventListener('wheel', onWheel, { passive: false })
+  stage.addEventListener('contextmenu', onContextMenu)
+  document.addEventListener('pointerdown', onDocPointerDown)
+  window.addEventListener('resize', onResize)
+  mobileMQ.addEventListener('change', onMobileChange)
+
+  // Wire header & tool buttons
+  $$('#wmapWaves [data-map-mode]').forEach((b) => {
+    b.onclick = () =>
+      run(async () => {
+        await fetchWaveMap({ mode: b.dataset.mapMode, avoidPrev: true })
+      })
+  })
+  const refBtn = $('#wmapRefresh')
+  if (refBtn) {
+    refBtn.onclick = () =>
+      run(async () => {
+        await fetchWaveMap({ avoidPrev: true })
+        toast('Карта обновлена · маршрут сохранён')
+      })
+  }
+  const fBtn = $('#wmapFilterBtn')
+  if (fBtn) {
+    fBtn.onclick = () => {
+      const was = filterOpen
+      closePanels()
+      filterOpen = !was
+      if (filtersPanel) {
+        filtersPanel.hidden = !filterOpen
+        if (filterOpen) renderFilterPanel()
+      }
+    }
+  }
+  const drawBtn = $('#wmapDraw')
+  if (drawBtn) {
+    drawBtn.onclick = () => {
+      mapDrawing = !mapDrawing
+      stage.classList.toggle('is-drawing', mapDrawing)
+      drawBtn.classList.toggle('on', mapDrawing)
+      const sp = drawBtn.querySelector('span')
+      if (sp) sp.textContent = mapDrawing ? 'Готово' : 'Маршрут'
+      if (mapDrawing) toast('Нажимайте или ведите по кружкам, чтобы собрать маршрут')
+    }
+  }
+  const undoBtn = $('#wmapUndo')
+  if (undoBtn) {
+    undoBtn.onclick = () => {
+      if (!mapRoute.length) return
+      mapRoute.pop()
+      syncRouteToQueue()
+      renderWorld()
+      renderFooter()
+      if (queueOpen) renderQueuePanel()
+    }
+  }
+  const clearBtn = $('#wmapClear')
+  if (clearBtn) {
+    clearBtn.onclick = () => {
+      if (!mapRoute.length) return
+      mapRoute = []
+      syncRouteToQueue()
+      renderWorld()
+      renderFooter()
+      if (queueOpen) renderQueuePanel()
+    }
+  }
+  const minusBtn = $('#wmapMinus')
+  const plusBtn = $('#wmapPlus')
+  const scaleBtn = $('#wmapScale')
+  const focusBtn = $('#wmapFocus')
+  if (minusBtn) minusBtn.onclick = () => magnify(1 / 1.2)
+  if (plusBtn) plusBtn.onclick = () => magnify(1.2)
+  if (scaleBtn) scaleBtn.onclick = () => resetView()
+  if (focusBtn) focusBtn.onclick = () => (current ? centerOn(current.id) : resetView())
+
+  const resetEmptyBtn = $('#wmapResetBtn')
+  if (resetEmptyBtn) {
+    resetEmptyBtn.onclick = () =>
+      run(async () => {
+        mapSearchText = ''
+        if (searchInp) searchInp.value = ''
+        mapArtistLimit = 2
+        c.source = 'all'
+        c.seed = ''
+        await save()
+        await fetchWaveMap()
+      })
+  }
+  if (searchInp) {
+    searchInp.oninput = () => {
+      mapSearchText = searchInp.value
+      renderWorld()
+      const q = mapSearchText.trim().toLowerCase()
+      if (q) {
+        const match = mapNodes.find((n) => `${n.track.artist} ${n.track.title}`.toLowerCase().includes(q))
+        if (match) centerOn(match.id)
+      }
+    }
+    searchInp.onkeydown = (ev) => {
+      if (ev.key === 'Enter' && mapSearchText.trim()) {
+        const q = mapSearchText.trim().toLowerCase()
+        const match = mapNodes.find((n) => `${n.track.artist} ${n.track.title}`.toLowerCase().includes(q))
+        if (match) playNodeById(match.id)
+      }
+    }
+  }
+  const menuBtn = $('#wmapMenuBtn')
+  if (menuBtn) {
+    menuBtn.onclick = () => {
+      const side = $('#side')
+      if (!side) return
+      side.classList.add('map-drawer-open')
+      let veil = $('#mapDrawerVeil')
+      if (!veil) {
+        veil = document.createElement('button')
+        veil.id = 'mapDrawerVeil'
+        veil.className = 'map-drawer-veil'
+        veil.setAttribute('aria-label', 'Закрыть меню')
+        veil.onclick = () => {
+          side.classList.remove('map-drawer-open')
+          veil.remove()
+        }
+        document.body.append(veil)
       }
     }
   }
 
-  const onPointerLeave = () => {
-    if (!dragging) {
-      hovered = null
-      updateTooltip(null, 0, 0)
-      scheduleDraw()
-    }
+  window.__museMapSync = () => {
+    syncRouteFromQueue()
+    renderWorld()
+    renderFooter()
+    if (queueOpen) renderQueuePanel()
   }
-
-  const zoomAt = (factor, sx = width / 2, sy = height / 2) => {
-    const [wx, wy] = toWorld(sx, sy)
-    const nextScale = Math.max(0.45, Math.min(18, cam.scale * factor))
-    cam.scale = nextScale
-    const r = baseR() * cam.scale
-    cam.x = wx - (sx - width / 2) / r
-    cam.y = wy + (sy - height / 2) / r
-    scheduleDraw()
+  window.__museMapExpandPlayer = () => {
+    mapDesktopPlayer = true
+    renderFooter()
+    renderSidebar()
+    transform()
   }
-
-  const onWheel = (ev) => {
-    ev.preventDefault()
-    const rect = canvas.getBoundingClientRect()
-    const factor = ev.deltaY < 0 ? 1.18 : 1 / 1.18
-    zoomAt(factor, ev.clientX - rect.left, ev.clientY - rect.top)
-  }
-
-  canvas.addEventListener('pointerdown', onPointerDown)
-  canvas.addEventListener('pointermove', onPointerMove)
-  canvas.addEventListener('pointerup', onPointerUp)
-  canvas.addEventListener('pointerleave', onPointerLeave)
-  canvas.addEventListener('wheel', onWheel, { passive: false })
-
-  const zoomInBtn = $('#mapZoomIn')
-  const zoomOutBtn = $('#mapZoomOut')
-  const zoomResetBtn = $('#mapZoomReset')
-  const resetView = () => {
-    cam.x = 0
-    cam.y = 0
-    cam.scale = 1
-    scheduleDraw()
-  }
-  if (zoomInBtn) zoomInBtn.onclick = () => zoomAt(1.35)
-  if (zoomOutBtn) zoomOutBtn.onclick = () => zoomAt(1 / 1.35)
-  if (zoomResetBtn) zoomResetBtn.onclick = resetView
-
-  const legend = $('#mapLegend')
-  const onLegendOver = (ev) => {
-    const chip = ev.target.closest('[data-map-cluster]')
-    const cid = chip ? Number(chip.dataset.mapCluster) : null
-    if (cid !== focusCluster) {
-      focusCluster = cid
-      scheduleDraw()
-    }
-  }
-  const onLegendOut = () => {
-    if (focusCluster !== null) {
-      focusCluster = null
-      scheduleDraw()
-    }
-  }
-  if (legend) {
-    legend.addEventListener('mouseover', onLegendOver)
-    legend.addEventListener('mouseleave', onLegendOut)
-  }
-
-  const ro = new ResizeObserver(resize)
-  ro.observe(stage)
-  resize()
-  renderSelectedBar()
-
-  window.__museMapReset = resetView
-  window.__museMapClearSel = () => {
-    mapSelected = null
-    renderSelectedBar()
-    scheduleDraw()
+  window.__museMapPlayFirst = () => {
+    if (mapNodes.length) playNodeById(mapNodes[0].id)
   }
 
   mapCleanup = () => {
-    if (rafId) cancelAnimationFrame(rafId)
-    ro.disconnect()
-    canvas.removeEventListener('pointerdown', onPointerDown)
-    canvas.removeEventListener('pointermove', onPointerMove)
-    canvas.removeEventListener('pointerup', onPointerUp)
-    canvas.removeEventListener('pointerleave', onPointerLeave)
-    canvas.removeEventListener('wheel', onWheel)
-    if (legend) {
-      legend.removeEventListener('mouseover', onLegendOver)
-      legend.removeEventListener('mouseleave', onLegendOut)
-    }
-    delete window.__museMapReset
-    delete window.__museMapClearSel
+    stage.removeEventListener('pointerdown', onPointerDown)
+    stage.removeEventListener('pointermove', onPointerMove)
+    stage.removeEventListener('pointerup', onPointerEnd)
+    stage.removeEventListener('pointercancel', onPointerEnd)
+    stage.removeEventListener('lostpointercapture', onPointerEnd)
+    stage.removeEventListener('wheel', onWheel)
+    stage.removeEventListener('contextmenu', onContextMenu)
+    document.removeEventListener('pointerdown', onDocPointerDown)
+    window.removeEventListener('resize', onResize)
+    mobileMQ.removeEventListener('change', onMobileChange)
+    $('#side')?.classList.remove('map-drawer-open')
+    $('#mapDrawerVeil')?.remove()
+    delete window.__museMapSync
+    delete window.__museMapExpandPlayer
+    delete window.__museMapPlayFirst
   }
-}
 
-async function mapPlayTrack(tid) {
-  const tr = lookup.get(tid) || (await api('track/' + tid))
-  remember([tr])
-  if (!tr.playable && !state.canDownload) {
-    toast('Нет аудио для трека — выберите «Поток от трека» или включите источники')
-    return
-  }
-  stopWave()
-  const mapCtx = { type: 'library', name: 'Карта', id: null }
-  playContext = mapCtx
-  play(tagSource(tr, mapCtx))
+  if (mapDrawing) stage.classList.add('is-drawing')
+  await fetchWaveMap({ initial: true })
 }
 
 // --- Screen 3: Library (Playlists first by recent activity; Liked-only default on Albums/Artists/Tracks) ---
@@ -2319,6 +2782,9 @@ async function go(p) {
     mapCleanup = null
   }
   page = p
+  document.body.classList.toggle('page-map', p === 'map')
+  $('#side')?.classList.remove('map-drawer-open')
+  $('#mapDrawerVeil')?.remove()
   sheet.close()
   window.scrollTo(0, 0)
   if (p !== 'album') activeAlbum = null
@@ -2346,7 +2812,7 @@ function fraction() {
 
 function renderMiniPlayer() {
   const el = $('#player')
-  if (!current || page === 'listen') {
+  if (!current || page === 'listen' || page === 'map') {
     el.hidden = true
     return
   }
@@ -2369,10 +2835,16 @@ function progress() {
   const frac = fraction()
   const p = frac * 100 + '%'
   if ($('#heroSeek')) $('#heroSeek').style.setProperty('--p', p)
-  if ($('#elapsed') && current && !preparingIds.has(current.id) && !(loadingCurrent && audio.paused))
-    $('#elapsed').textContent = fmtTime(audio.currentTime)
+  const isPrep = Boolean(current && (preparingIds.has(current.id) || (loadingCurrent && audio.paused)))
+  if ($('#elapsed') && current && !isPrep) $('#elapsed').textContent = fmtTime(audio.currentTime)
   if ($('#end') && Number.isFinite(audio.duration)) $('#end').textContent = fmtTime(audio.duration)
   if ($('#seek')) $('#seek').value = frac
+  if ($('#mapSeek') && current) {
+    $('#mapSeek').value = frac
+    $('#mapSeek').style.setProperty('--pos', p)
+  }
+  if ($('#mapElapsed') && current && !isPrep) $('#mapElapsed').textContent = fmtTime(audio.currentTime)
+  if ($('#mapEnd') && Number.isFinite(audio.duration)) $('#mapEnd').textContent = fmtTime(audio.duration)
   if (!$('#player').hidden) $('#player').style.setProperty('--p', p)
 }
 
@@ -4030,19 +4502,16 @@ async function doAction(a, id, anchorEl = null) {
       toast('Пересобираем карту и вайбы…')
       await ensureVibes(true)
       return renderMapPage()
-    case 'mapResetView':
-      window.__museMapReset?.()
+    case 'mapExpandPlayer':
+      window.__museMapExpandPlayer?.()
       return
-    case 'mapClearSel':
-      window.__museMapClearSel?.()
+    case 'mapPlayFirst':
+      window.__museMapPlayFirst?.()
       return
-    case 'mapPlay':
-      return mapPlayTrack(Number(id))
-    case 'mapFlowTrack':
-      c.source = 'track'
-      c.seed = String(id)
-      await save()
-      return launch()
+    case 'mapCloseDrawer':
+      $('#side')?.classList.remove('map-drawer-open')
+      $('#mapDrawerVeil')?.remove()
+      return
     case 'replaceVersion':
       popover.close()
       return openReplaceVersionModal(t)
