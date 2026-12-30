@@ -131,6 +131,9 @@ class TestEnrichOnce(unittest.TestCase):
         self._sleep_patch = patch("muse.enricher._sleep")
         self._sleep_patch.start()
         self.addCleanup(self._sleep_patch.stop)
+        self._env_patch = patch.dict(os.environ, {"LISTENBRAINZ_TOKEN": ""}, clear=False)
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
 
     def test_no_permissions_makes_no_http_calls(self):
         upsert(self.db, {"artist": "Muse", "title": "Blockades"}, "import")
@@ -149,8 +152,18 @@ class TestEnrichOnce(unittest.TestCase):
         self.db.commit()
 
         def fake_get(url, params=None, headers=None, timeout=None, allow_redirects=False):
-            if url.endswith("/metadata/lookup/"):
-                return _FakeResponse({"recording_mbid": "mbid-uprising"})
+            if url.endswith("/recording-search/json"):
+                return _FakeResponse(
+                    [
+                        {
+                            "recording_mbid": "mbid-uprising",
+                            "artist_credit_name": "Muse",
+                            "recording_name": "Uprising",
+                            "release_name": "The Resistance",
+                            "artist_credit_mbids": ["ambid-muse"],
+                        }
+                    ]
+                )
             if url.endswith("/metadata/recording/"):
                 return _FakeResponse(
                     {
@@ -160,7 +173,7 @@ class TestEnrichOnce(unittest.TestCase):
                         }
                     }
                 )
-            if url.endswith("/similar-recordings/json"):
+            if url.endswith("/similar-recordings/json") or url.endswith("/similar-artists/json"):
                 return _FakeResponse([])
             raise AssertionError(f"Unexpected GET {url}")
 
@@ -176,7 +189,91 @@ class TestEnrichOnce(unittest.TestCase):
         self.assertEqual(res["tags"], 1)
         m1 = json.loads(self.db.execute("select meta from tracks where id=?", (t1,)).fetchone()[0])
         self.assertEqual(m1["mbid"], "mbid-uprising")
+        self.assertEqual(m1["artist_mbid"], "ambid-muse")
         self.assertEqual(m1["year"], 2009)
+
+    def test_mbid_lookup_with_listenbrainz_token_and_auth_fallback(self):
+        t1 = upsert(self.db, {"artist": "Muse", "title": "Hysteria"}, "import")
+        t2 = upsert(self.db, {"artist": "Radiohead", "title": "Creep"}, "import")
+        self.db.commit()
+
+        seen = []
+
+        def fake_get(url, params=None, headers=None, timeout=None, allow_redirects=False):
+            seen.append((url, params, headers))
+            if url.endswith("/metadata/lookup/"):
+                if params["artist_name"] == "Muse":
+                    return _FakeResponse(
+                        {
+                            "recording_mbid": "mbid-hysteria",
+                            "artist_mbids": ["ambid-muse"],
+                            "release_name": "Absolution",
+                        }
+                    )
+                # Simulate rejected token on second track -> must fall back to public search
+                return _FakeResponse({"error": "bad token"}, status_code=401)
+            if url.endswith("/recording-search/json"):
+                return _FakeResponse(
+                    [
+                        {
+                            "recording_mbid": "mbid-creep",
+                            "artist_credit_name": "Radiohead",
+                            "recording_name": "Creep",
+                            "release_name": "Pablo Honey",
+                            "artist_credit_mbids": ["ambid-rh"],
+                        }
+                    ]
+                )
+            if url.endswith("/metadata/recording/"):
+                return _FakeResponse({})
+            if url.endswith("/similar-recordings/json") or url.endswith("/similar-artists/json"):
+                return _FakeResponse([])
+            raise AssertionError(f"Unexpected GET {url}")
+
+        with (
+            patch.dict(os.environ, {"LISTENBRAINZ_TOKEN": "secret-tok"}),
+            patch("muse.enricher.requests.get", side_effect=fake_get),
+            patch("muse.enricher.requests.post", return_value=_FakeResponse([])),
+            self.assertLogs("muse.enricher", level="WARNING"),
+        ):
+            res = enrich_once(self.db, limit=5, permissions={"listenbrainz": True})
+
+        self.assertEqual(res["mbid"], 2)
+        lookup_calls = [hdrs for url, _, hdrs in seen if url.endswith("/metadata/lookup/")]
+        self.assertEqual(len(lookup_calls), 2)
+        self.assertEqual(lookup_calls[0]["Authorization"], "Token secret-tok")
+        m1 = json.loads(self.db.execute("select meta from tracks where id=?", (t1,)).fetchone()[0])
+        m2 = json.loads(self.db.execute("select meta from tracks where id=?", (t2,)).fetchone()[0])
+        self.assertEqual(m1["mbid"], "mbid-hysteria")
+        self.assertEqual(m2["mbid"], "mbid-creep")
+        self.assertEqual(m2["artist_mbid"], "ambid-rh")
+
+    def test_mbid_non_json_marks_done_while_5xx_stays_pending(self):
+        upsert(self.db, {"artist": "Unknown", "title": "NonJson"}, "import")
+        self.db.commit()
+
+        # Non-JSON 200 response must mark mbid_at so it does not retry forever
+        with patch(
+            "muse.enricher.requests.get",
+            return_value=_FakeResponse(ValueError("not json"), status_code=200),
+        ):
+            res = enrich_once(self.db, limit=5, permissions={"listenbrainz": True})
+        self.assertEqual(res["errors"], 0)
+        self.assertEqual(enrich_status(self.db)["pending_mbid"], 0)
+
+        # Transient 503 must leave pending_mbid=1
+        upsert(self.db, {"artist": "Retry", "title": "ServerErr"}, "import")
+        self.db.commit()
+        with (
+            patch(
+                "muse.enricher.requests.get",
+                return_value=_FakeResponse({}, status_code=503),
+            ),
+            self.assertLogs("muse.enricher", level="WARNING"),
+        ):
+            res2 = enrich_once(self.db, limit=5, permissions={"listenbrainz": True})
+        self.assertGreaterEqual(res2["errors"], 1)
+        self.assertEqual(enrich_status(self.db)["pending_mbid"], 1)
 
     def test_full_listenbrainz_three_pass_pipeline(self):
         t1 = upsert(
@@ -192,16 +289,20 @@ class TestEnrichOnce(unittest.TestCase):
 
         def fake_get(url, params=None, headers=None, timeout=None, allow_redirects=False):
             seen_gets.append((url, params))
-            if url.endswith("/metadata/lookup/"):
-                if params["artist_name"] == "Queen":
+            if url.endswith("/recording-search/json"):
+                if "Queen" in params["query"]:
                     return _FakeResponse(
-                        {
-                            "recording_mbid": "mbid-queen-1",
-                            "artist_mbids": ["ambid-queen"],
-                            "release_name": "A Night at the Opera",
-                        }
+                        [
+                            {
+                                "recording_mbid": "mbid-queen-1",
+                                "artist_credit_name": "Queen",
+                                "recording_name": "Bohemian Rhapsody",
+                                "artist_credit_mbids": ["ambid-queen"],
+                                "release_name": "A Night at the Opera",
+                            }
+                        ]
                     )
-                return _FakeResponse({})
+                return _FakeResponse([])
             if url.endswith("/metadata/recording/"):
                 self.assertEqual(params["inc"], "artist tag release")
                 return _FakeResponse(
@@ -276,13 +377,9 @@ class TestEnrichOnce(unittest.TestCase):
         self.assertEqual(res["candidates"], 1)
         self.assertEqual(res["artist_links"], 2)
 
-        # Verify cleaned artist/title were passed to lookup
-        lookup_params = [p for u, p in seen_gets if u.endswith("/metadata/lookup/")][0]
-        self.assertIn(lookup_params["artist_name"], ("Queen", "David Bowie"))
-        queen_lookup = [
-            p for u, p in seen_gets if u.endswith("/metadata/lookup/") and p["artist_name"] == "Queen"
-        ][0]
-        self.assertEqual(queen_lookup["recording_name"], "Bohemian Rhapsody")
+        # Verify cleaned artist/title were passed to public recording-search
+        search_queries = [p["query"] for u, p in seen_gets if u.endswith("/recording-search/json")]
+        self.assertIn("Queen Bohemian Rhapsody", search_queries)
 
         # Check track 1 meta
         m1 = json.loads(self.db.execute("select meta from tracks where id=?", (t1,)).fetchone()[0])

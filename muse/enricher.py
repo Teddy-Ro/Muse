@@ -15,7 +15,7 @@ from ytmusicapi import YTMusic
 from ytmusicapi.exceptions import YTMusicError
 
 from engine import clamp, norm
-from library import clean_artist, clean_title, metadata
+from library import _match_recording, clean_artist, clean_title, metadata
 
 from .network import HEADERS
 
@@ -97,6 +97,10 @@ class _RateLimited(Exception):
 
 
 class _RequestFailed(Exception):
+    pass
+
+
+class _AuthError(_RequestFailed):
     pass
 
 
@@ -275,20 +279,26 @@ def _respect_rate_limit(response) -> None:
             pass
 
 
-def _http_get_json(url: str, params: dict | None = None):
+def _http_get_json(url: str, params: dict | None = None, *, headers: dict | None = None):
+    req_headers = {**HEADERS, **headers} if headers else HEADERS
     try:
         with requests.get(
-            url, params=params, headers=HEADERS, timeout=_REQUEST_TIMEOUT, allow_redirects=False
+            url, params=params, headers=req_headers, timeout=_REQUEST_TIMEOUT, allow_redirects=False
         ) as resp:
             _respect_rate_limit(resp)
-            if resp.status_code == 404:
+            if resp.status_code in (401, 403):
+                raise _AuthError(f"HTTP {resp.status_code}")
+            if resp.status_code in (204, 400, 404):
                 return None
             if resp.status_code != 200:
                 raise _RequestFailed(f"HTTP {resp.status_code}")
-            return resp.json()
-    except _RateLimited:
+            try:
+                return resp.json()
+            except ValueError:
+                return None
+    except (_RateLimited, _AuthError):
         raise
-    except (requests.RequestException, OSError, ValueError) as exc:
+    except (requests.RequestException, OSError) as exc:
         raise _RequestFailed(str(exc)) from exc
 
 
@@ -298,14 +308,17 @@ def _http_post_json(url: str, payload: dict):
             url, json=payload, headers=HEADERS, timeout=_REQUEST_TIMEOUT, allow_redirects=False
         ) as resp:
             _respect_rate_limit(resp)
-            if resp.status_code == 404:
+            if resp.status_code in (204, 400, 404):
                 return None
             if resp.status_code != 200:
                 raise _RequestFailed(f"HTTP {resp.status_code}")
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError:
+                return None
     except _RateLimited:
         raise
-    except (requests.RequestException, OSError, ValueError) as exc:
+    except (requests.RequestException, OSError) as exc:
         raise _RequestFailed(str(exc)) from exc
 
 
@@ -439,6 +452,29 @@ def _upsert_artist_link(
     return True
 
 
+def _lookup_mbid(artist: str, title: str, q_artist: str, q_title: str) -> dict | None:
+    token = (os.getenv("LISTENBRAINZ_TOKEN") or "").strip()
+    if token:
+        try:
+            data = _http_get_json(
+                f"{LB_API}/metadata/lookup/",
+                {"artist_name": q_artist, "recording_name": q_title},
+                headers={"Authorization": f"Token {token}"},
+            )
+            if isinstance(data, dict) and data.get("recording_mbid"):
+                return data
+        except _AuthError as exc:
+            log.warning("ListenBrainz token lookup rejected (%s); falling back to public search", exc)
+
+    hits = _http_get_json(
+        f"{LB_LABS}/recording-search/json",
+        {"query": f"{q_artist} {q_title}".strip()},
+    )
+    if isinstance(hits, list) and hits:
+        return _match_recording(hits, artist, title)
+    return None
+
+
 def _pass_mbid(db: sqlite3.Connection, limit: int, stats: dict) -> None:
     rows = db.execute(
         """select t.id, t.artist, t.title, t.meta
@@ -460,10 +496,7 @@ def _pass_mbid(db: sqlite3.Connection, limit: int, stats: dict) -> None:
         if idx > 0:
             _sleep(_REQUEST_DELAY)
         try:
-            data = _http_get_json(
-                f"{LB_API}/metadata/lookup/",
-                {"artist_name": q_artist, "recording_name": q_title},
-            )
+            data = _lookup_mbid(artist, title, q_artist, q_title)
         except _RateLimited as exc:
             log.warning("ListenBrainz MBID lookup throttled: %s", exc)
             stats["errors"] += 1
@@ -477,7 +510,7 @@ def _pass_mbid(db: sqlite3.Connection, limit: int, stats: dict) -> None:
         updates = {}
         if isinstance(data, dict) and data.get("recording_mbid"):
             updates["mbid"] = str(data["recording_mbid"])[:300]
-            artist_mbids = data.get("artist_mbids") or []
+            artist_mbids = data.get("artist_mbids") or data.get("artist_credit_mbids") or []
             if isinstance(artist_mbids, list) and artist_mbids and artist_mbids[0]:
                 updates["artist_mbid"] = str(artist_mbids[0])[:300]
             try:
