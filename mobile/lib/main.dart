@@ -1,0 +1,203 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'api.dart';
+import 'library.dart';
+import 'visuals.dart';
+
+void main() => runApp(const MuseApp());
+
+class MuseApp extends StatelessWidget {
+  const MuseApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Muse',
+    debugShowCheckedModeBanner: false,
+    theme: museTheme(),
+    home: const Connect(),
+  );
+}
+
+class Connect extends StatefulWidget {
+  const Connect({super.key});
+  @override
+  State<Connect> createState() => _ConnectState();
+}
+
+class _ConnectState extends State<Connect> {
+  final address = TextEditingController();
+  final password = TextEditingController();
+  bool busy = false;
+  String? error;
+  MuseApi? api;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferencesAsync().getString('server').then((value) {
+      if (mounted && value != null && address.text.isEmpty) {
+        address.text = value;
+      }
+    });
+  }
+
+  Future<void> connect() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    MuseApi? client;
+    try {
+      client = MuseApi(address.text);
+      await client.login(password.text);
+      await SharedPreferencesAsync().setString(
+        'server',
+        client.base.toString(),
+      );
+      if (!mounted) {
+        client.close();
+        return;
+      }
+      password.clear();
+      setState(() => api = client);
+    } catch (e) {
+      client?.close();
+      if (mounted) {
+        setState(
+          () => error = e is MuseError
+              ? e.message
+              : 'Could not connect to Muse.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    address.dispose();
+    password.dispose();
+    api?.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (api != null) {
+      return Library(
+        api: api!,
+        logout: () {
+          api?.close();
+          setState(() => api = null);
+        },
+      );
+    }
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(26),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Image.asset('assets/icons/brand.png', width: 62),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Muse',
+                        style: TextStyle(
+                          fontSize: 46,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -2,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 38),
+                  const Text(
+                    'Connect your music library',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: address,
+                    enabled: !busy,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Server address',
+                      hintText: 'https://muse.example.com',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: password,
+                    enabled: !busy,
+                    obscureText: true,
+                    onSubmitted: (_) => connect(),
+                    decoration: const InputDecoration(
+                      labelText: 'Muse password',
+                    ),
+                  ),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: Text(
+                        error!,
+                        style: const TextStyle(color: Colors.orangeAccent),
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: busy ? null : connect,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(54),
+                    ),
+                    child: Text(busy ? 'Connecting…' : 'Sign in'),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Enter the address where your Muse server is reachable from this device. Your password is never stored on the device.',
+                    style: TextStyle(color: Colors.white60, height: 1.45),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ThemeData museTheme() => ThemeData(
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: accent,
+    brightness: Brightness.dark,
+    primary: accent,
+  ),
+  fontFamily: 'Manrope',
+  fontFamilyFallback: const ['ManropeCyrillic'],
+  scaffoldBackgroundColor: Colors.black,
+  bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panel),
+  iconTheme: const IconThemeData(color: ink),
+  filledButtonTheme: FilledButtonThemeData(
+    style: FilledButton.styleFrom(
+      backgroundColor: ink,
+      foregroundColor: Colors.black,
+    ),
+  ),
+  inputDecorationTheme: InputDecorationTheme(
+    filled: true,
+    fillColor: panel,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide.none,
+    ),
+  ),
+);

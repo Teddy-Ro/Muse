@@ -1,0 +1,29 @@
+name: muse_mobile
+description: Mobile player for a personal Muse server.
+publish_to: none
+version: 0.2.0+2
+environment:
+  sdk: ^3.10.0
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  just_audio: ^0.10.5
+  shared_preferences: ^2.5.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  shared_preferences_platform_interface: ^2.4.0
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+    - assets/icons/
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/manrope-latin.ttf
+    - family: ManropeCyrillic
+      fonts:
+        - asset: assets/manrope-cyrillic.ttf
