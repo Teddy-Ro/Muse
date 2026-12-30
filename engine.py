@@ -10,6 +10,26 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from heapq import nlargest
 
+from muse.recsys_v2 import (
+    MOOD_AXES,
+    ContextualBandit,
+    PersonalizedPageRank,
+    _base_model,
+    _playlist_weight,
+    build_multi_interest,
+    build_session_steering,
+    get_clap_presets,
+    get_vibes,
+    has_column,
+    ingest_feature_record,
+    load_embeddings_map,
+    load_tags_map,
+    mmr_select,
+    score_preset_match,
+    table_exists,
+    update_bandit,
+)
+
 YEAR = datetime.now().year
 WEIGHTS = dict(sound=0.7, taste=0.8, lists=0.6, related=0.55, session=0.7, mood=0.55, social=0.5)
 DEFAULT = dict(
@@ -46,6 +66,7 @@ DEFAULT = dict(
     dislikePenalty=0.85,
     repeatBoost=0.65,
     sessionBoost=0.9,
+    rebalanceOffset=0,
     strict=False,
 )
 MODES = {
@@ -70,6 +91,8 @@ def config(raw):
             if not isinstance(val, dict):
                 raise ValueError("Проверь веса")
             c[k] = {key: clamp(val.get(key, v)) for key, v in WEIGHTS.items()}
+        elif k == "rebalanceOffset":
+            c[k] = max(0, min(10, int(val)))
         elif isinstance(default, bool):
             c[k] = bool(val)
         elif isinstance(default, int):
@@ -78,7 +101,10 @@ def config(raw):
             c[k] = str(val)[:500]
         elif val is not None or default is not None:
             c[k] = clamp(val)
-    if c["source"] not in ("all", "liked", "recent", "artist", "album", "track", "list") or c["mode"] not in MODES:
+    if (
+        c["source"] not in ("all", "liked", "recent", "artist", "album", "track", "list", "vibe", "preset")
+        or c["mode"] not in MODES
+    ):
         raise ValueError("Неизвестный источник или режим")
     if c["start"] > c["end"]:
         raise ValueError("Проверь диапазон лет")
@@ -149,17 +175,28 @@ def learn(weights, features, reward):
 
 
 def weighted(features, weights):
-    denom = sum(weights[k] for k in features)
-    return sum(weights[k] * v for k, v in features.items()) / denom if denom else 0.5
+    # Neutral 0.5 centering for missing signals removes denominator bias
+    # where tracks with sparse metadata got artificially boosted or penalized.
+    total = sum(weights.values())
+    if not total:
+        return 0.5
+    return sum(w * features.get(k, 0.5) for k, w in weights.items()) / total
 
 
-def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
+def rank(db, c, playable, excluded, tail, context, count, learned, now=None, preset_vector=None):
     now = now or time.time()
+    if preset_vector is None and isinstance(c.get("presetVector"), list):
+        preset_vector = c["presetVector"]
     artist_rules = dict(db.execute("select artist,rule from artists"))
+    pl_names = dict(db.execute("select id,name from lists"))
     lists = defaultdict(set)
+    pl_sizes = Counter()
     for pid, tid in db.execute("select pid,tid from items"):
         lists[tid].add(pid)
+        pl_sizes[pid] += 1
     tracks = {}
+    tracks_artist = {}
+    tracks_album = {}
     known, rejected, cooling = set(), set(), set()
     recent, positive, negative, collection = [], [], [], []
     prefs = Counter()
@@ -173,15 +210,49 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
         match_album_artist = ""
         match_album_name = norm(seed)
     match_list = int(seed) if seed.isdecimal() else None
+    match_vibe = int(seed) if src == "vibe" and seed.isdecimal() else None
+    vibe_tids = set()
+    if src == "vibe" and match_vibe is not None:
+        if table_exists(db, "embeddings"):
+            vibe_tids = {
+                r[0]
+                for r in db.execute("select tid from embeddings where cluster_id=?", (match_vibe,))
+            }
+        if not vibe_tids:
+            for v in get_vibes(db):
+                if v["id"] == match_vibe:
+                    vibe_tids = set(v["tracks"])
+                    break
+
+    has_cand = has_column(db, "tracks", "candidate")
+    cand_col = "coalesce(candidate,0)" if has_cand else "0"
     seedset = set()
     # Only ids, artists and deduplication keys stay resident for the entire catalogue.
-    for i, artist, title, liked, disliked, marked, fraction, last, skipped, plays, origin, album in db.execute(
-        "select id,artist,title,liked,disliked,known,fraction,last,skipped,plays,origin,json_extract(meta,'$.album') from tracks"
+    for (
+        i,
+        artist,
+        title,
+        liked,
+        disliked,
+        marked,
+        fraction,
+        last,
+        skipped,
+        plays,
+        origin,
+        album,
+        is_cand,
+    ) in db.execute(
+        f"select id,artist,title,liked,disliked,known,fraction,last,skipped,plays,origin,"
+        f"json_extract(meta,'$.album'),{cand_col} from tracks"
     ):
         a = norm(artist)
         alb = norm(album) if album else ""
         key = identity(artist, title, c["splitVersions"]) if c["dedup"] else i
         tracks[i] = a, key
+        tracks_artist[i] = a
+        if alb:
+            tracks_album[i] = alb
         if (
             marked
             or liked
@@ -212,6 +283,7 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             recent.append((last, i))
         if (
             src == "all"
+            and not is_cand
             and (liked or plays or i in lists or origin in ("file", "cloud", "import", "subsonic", "openverse"))
             or src == "liked"
             and liked
@@ -219,6 +291,8 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             and str(i) == seed
             or src == "list"
             and match_list in lists.get(i, ())
+            or src == "vibe"
+            and i in vibe_tids
             or src == "artist"
             and a == match_artist
             or src == "album"
@@ -228,31 +302,135 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
         ):
             collection.append((liked, last, i))
             seedset.add(i)
+
+    total_tracks = len(tracks)
     recent_ids = [i for _, i in nlargest(10, recent)]
     if src == "recent":
         seedset = set(recent_ids)
+
+    # Optional enrichment tables (gracefully empty on legacy DBs)
+    tags_map = load_tags_map(db)
+    emb_map = load_embeddings_map(db)
+
+    # CLAP vibe presets (`source="preset"` or explicit `preset_vector`)
+    preset_scores = {}
+    preset_active = src == "preset" or bool(preset_vector)
+    if preset_active:
+        if preset_vector:
+            preset_target = preset_vector
+        else:
+            known_presets = {p["id"] for p in get_clap_presets(db)}
+            if seed not in known_presets:
+                raise ValueError("Сначала выбери доступный источник волны")
+            preset_target = seed
+        preset_scores = score_preset_match(
+            db,
+            preset_target,
+            track_embeddings=emb_map,
+            track_tags=tags_map,
+        )
+        if src == "preset" and preset_scores:
+            top_preset = nlargest(
+                12,
+                (
+                    (sc, tid)
+                    for tid, sc in preset_scores.items()
+                    if tid in tracks and tracks[tid][1] not in rejected and artist_rules.get(tracks[tid][0]) != "block"
+                ),
+            )
+            for sc, tid in top_preset:
+                if sc >= 0.55 or len(seedset) < 5:
+                    seedset.add(tid)
+                    collection.append((sc, 0.0, tid))
+
+    if src not in ("all", "preset") and not seedset:
+        raise ValueError("Сначала выбери доступный источник волны")
+
+    # Multi-Interest profile (avoids truncating large libraries / playlists to 20 anchors)
+    collection_sorted = sorted(collection, reverse=True)
+    multi_interest = (
+        build_multi_interest(
+            db,
+            seedset,
+            tracks_artist,
+            lists,
+            pl_names,
+            pl_sizes,
+            tags_map,
+            emb_map,
+            total_tracks,
+            collection_sorted,
+            use_saved_clusters=(src in ("all", "liked", "recent")),
+        )
+        if len(seedset) >= 2
+        else None
+    )
+    if src == "recent":
         anchor = recent_ids
+    elif len(seedset) > 20 and multi_interest and multi_interest.anchor_ids:
+        anchor = multi_interest.anchor_ids
     else:
         anchor = [i for _, _, i in nlargest(20, collection)]
-    if src != "all" and not seedset:
-        raise ValueError("Сначала выбери доступный источник волны")
-    ref_lists = {p for i in seedset for p in lists.get(i, ())}
+
+    # Playlist IDF weights (giant playlists like My Favorites downweighted)
+    pl_w = {
+        pid: _playlist_weight(pl_names.get(pid, ""), sz, total_tracks)
+        for pid, sz in pl_sizes.items()
+    }
+    seed_pl_hits = Counter(p for i in seedset for p in lists.get(i, ()))
+    ref_pl_w = {
+        p: pl_w[p] * (0.4 + 0.6 * min(1.0, hits / max(1, min(len(seedset), pl_sizes[p]))))
+        for p, hits in seed_pl_hits.items()
+    }
+    ref_pl_norm = math.sqrt(sum(v * v for v in ref_pl_w.values())) if ref_pl_w else 0.0
+
     artists = {tracks[i][0] for i in seedset}
     edges = defaultdict(list)
+    link_count = 0
     for j, i, v in db.execute("select seed,candidate,strength from links"):
+        link_count += 1
         if j in seedset:
             edges[i].append(v)
-    ctx = [(i, v) for i, v in context if i in tracks][-10:]
-    ctx.extend((i, c["recent"] * 0.82**j) for j, i in enumerate(recent_ids[:6]) if c["recent"])
+        if i in seedset:
+            edges[j].append(v * 0.85)
+
+    # Personalized PageRank across playlists, artists, artist_links, bidirectional links, tags, albums
+    ppr_scores = {}
+    if seedset and (pl_sizes or link_count or tags_map or table_exists(db, "artist_links") or len(tracks_album) >= 2):
+        ppr_scores = PersonalizedPageRank(db).score(seedset)
+
+    # Live Rocchio contrastive session steering + passive recent context
+    ctx_explicit = [(i, v) for i, v in context if i in tracks][-10:]
+    recent_ctx = [(i, c["recent"] * 0.82**j) for j, i in enumerate(recent_ids[:6]) if c["recent"]]
+    steering = build_session_steering(db, ctx_explicit)
+
     liked_ids = [i for _, i in nlargest(5, positive)]
     disliked_ids = [i for _, i in nlargest(5, negative)]
-    needed = set(anchor + liked_ids + disliked_ids + [i for i, _ in ctx])
-    refs = {
-        i: prepare(raw)
-        for i, raw in db.execute(
-            "select id,meta from tracks where id in (" + ",".join("?" * len(needed)) + ")", tuple(needed)
-        )
-    }
+    needed = set(
+        anchor
+        + liked_ids
+        + disliked_ids
+        + [i for i, _ in ctx_explicit]
+        + [i for i, _ in recent_ctx]
+        + [i for i in tail[-4:] if i in tracks]
+    )
+    refs = {}
+    if needed:
+        refs = {
+            i: prepare(raw)
+            for i, raw in db.execute(
+                "select id,meta from tracks where id in (" + ",".join("?" * len(needed)) + ")",
+                tuple(needed),
+            )
+        }
+        for i, m in refs.items():
+            if not m.get("vector"):
+                e_info = emb_map.get(i)
+                if e_info and e_info["vec"]:
+                    m["vector"] = e_info["vec"]
+                    m["model"] = _base_model(e_info["model"]) or "emb"
+                    m["vector_norm"] = math.hypot(*e_info["vec"])
+
     filters = [
         (key, terms(c[inc]), terms(c[exc]))
         for key, inc, exc in (("genre", "genres", "noGenres"), ("language", "languages", "noLanguages"))
@@ -260,9 +438,47 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
     weights = (learned if c["auto"] else c["weights"]).copy()
     weights["sound"] *= c["similarity"]
     weights["session"] *= c["sessionBoost"]
+
+    score_weights = dict(weights)
+    if c["auto"]:
+        score_weights["graph"] = 0.72
+        score_weights["cluster"] = 0.58
+        if steering.active:
+            score_weights["session"] = round(score_weights["session"] * (1.0 + 1.8 * steering.strength), 5)
+    else:
+        score_weights["graph"] = round(0.5 * (weights["related"] + weights["lists"]), 5)
+        score_weights["cluster"] = round(0.5 * (weights["sound"] + weights["lists"]), 5)
+        if steering.active:
+            score_weights["session"] = round(score_weights["session"] * (1.0 + 1.5 * steering.strength), 5)
+    if preset_active:
+        score_weights["mood"] = round(max(1.85, score_weights.get("mood", 0.55) * 2.6), 5)
+        if preset_vector:
+            score_weights["sound"] = round(max(1.6, score_weights.get("sound", 0.7) * 2.0), 5)
+
+    # Contextual Bandit (Thompson Sampling) when exploring in auto mode
+    bandit = None
+    bandit_theta = None
+    if c["explore"] > 0 and c["auto"]:
+        bandit = ContextualBandit.load(db)
+        bandit_theta = bandit.sample_theta(beta=c["explore"])
+
     pools = {True: [], False: []}
     stats = Counter()
-    unique = set()
+    track_attrs = {}
+    for tid in tail[-4:]:
+        if tid in tracks and tid in refs:
+            rm = refs[tid]
+            e_info = emb_map.get(tid)
+            track_attrs[tid] = {
+                "artist": tracks[tid][0],
+                "album": tracks_album.get(tid, ""),
+                "cluster_id": e_info["cluster_id"] if e_info else None,
+                "tags": set(tags_map.get(tid, ())) | rm.get("genres", set()),
+                "energy": rm.get("energy"),
+                "valence": rm.get("valence"),
+                "bpm": rm.get("bpm"),
+            }
+
     targets = [k for k in ("popularity", "energy", "valence") if c[k] is not None]
     query = "select id,liked,last,reported,meta from tracks"
     if playable:
@@ -270,6 +486,11 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
         stats["missing"] = db.execute(
             "select count(*) from tracks where path='' and stream=''"
         ).fetchone()[0]
+
+    use_cluster = bool(
+        multi_interest and (len(multi_interest.clusters) >= 2 or src in ("all", "liked", "list", "vibe"))
+    )
+
     for i, liked, last, reported, raw in db.execute(query):
         a, key = tracks[i]
         fresh = key not in known
@@ -284,6 +505,12 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             continue
         # No estimate for tracks without evidence. Never confuse missing data with 0.
         m = refs.get(i) or prepare(raw)
+        e_info = emb_map.get(i)
+        if not m.get("vector") and e_info and e_info["vec"]:
+            m["vector"] = e_info["vec"]
+            m["model"] = _base_model(e_info["model"]) or "emb"
+            m["vector_norm"] = math.hypot(*e_info["vec"])
+
         risk = 1.0 if reported else m.get("ai")
         if rule != "allow" and risk is not None and risk >= c["ai"]:
             stats["ai"] += 1
@@ -303,7 +530,9 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
             continue
         if c["strict"] and any(k not in m for k in targets):
             continue
+
         f = {}
+        t_tags = tags_map.get(i)
         has_sound = any(k in m for k in ("genre", "energy", "valence", "vector"))
         distances = {}
         if has_sound:
@@ -317,14 +546,33 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
                 best = max((distances.get(j) or 0 for j in neighbours), default=0)
                 taste += 0.25 * weight * max(0, (best - 0.6) / 0.4)
             f["taste"] = clamp(taste)
-            if ref_lists:
+            if ref_pl_w:
                 assigned = lists.get(i, set())
-                f["lists"] = len(ref_lists & assigned) / max(
-                    1, math.sqrt(len(assigned) * len(ref_lists))
-                )
+                common = assigned & ref_pl_w.keys()
+                if common:
+                    cand_pl_norm = math.sqrt(sum(pl_w[p] * pl_w[p] for p in assigned))
+                    raw_lists = sum(pl_w[p] * ref_pl_w[p] for p in common) / max(
+                        1e-6, cand_pl_norm * ref_pl_norm
+                    )
+                    f["lists"] = clamp(0.5 + 0.5 * clamp(raw_lists))
             rel = edges.get(i)
             if rel:
-                f["related"] = clamp(0.55 * max(rel) + 0.45 * (1 - 0.5 ** len(rel)))
+                raw_rel = clamp(0.55 * max(rel) + 0.45 * (1 - 0.5 ** len(rel)))
+                f["related"] = clamp(0.5 + 0.5 * raw_rel)
+            ppr_val = ppr_scores.get(i, 0.0)
+            if ppr_val > 0.0 and score_weights.get("graph", 0.0) > 0.0:
+                f["graph"] = clamp(0.5 + 0.5 * ppr_val)
+            if use_cluster and score_weights.get("cluster", 0.0) > 0.0:
+                c_sim = multi_interest.score(
+                    a,
+                    m,
+                    t_tags,
+                    lists.get(i, set()),
+                    e_info["vec"] if e_info else None,
+                    e_info["model"] if e_info else "",
+                )
+                if c_sim > 0.0:
+                    f["cluster"] = clamp(0.5 + 0.5 * c_sim)
             if has_sound:
                 sim = profile_match(distances.get(j) for j in anchor)
                 if sim is not None:
@@ -333,50 +581,77 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None):
                 social = profile_match(affinity(m, refs[j], "cf", "cohort") for j in anchor if j != i)
                 if social is not None:
                     f["social"] = social
-        if ctx:
-            delta = 0
-            for j, v in ctx:
+
+        if steering.active or recent_ctx:
+            delta = 0.0
+            if steering.active:
+                delta += steering.score_delta(
+                    i,
+                    a,
+                    m,
+                    t_tags,
+                    e_info["vec"] if e_info else None,
+                    e_info["model"] if e_info else "",
+                    distances,
+                    mood_vec=e_info["mood_vec"] if e_info else None,
+                )
+            for j, v in recent_ctx:
                 sim = distances.get(j)
-                delta += v * (1 if a == tracks[j][0] else (sim - 0.4 if sim is not None else 0))
+                delta += 0.45 * v * (1 if a == tracks[j][0] else (sim - 0.4 if sim is not None else 0))
             f["session"] = 0.5 + 0.5 * math.tanh(delta)
-        opts = [1 - abs(c[k] - m[k]) if k in m else 0.35 for k in targets]
+
+        # Fix mood=0.35 bug: only include mood when at least one target attribute exists on track.
+        opts = [1 - abs(c[k] - m[k]) for k in targets if k in m]
         if opts:
             f["mood"] = sum(opts) / len(opts)
-        base = weighted(f, weights)
-        score = (1 - c["explore"]) * base + c["explore"] * (
-            0.65 * random.random() + 0.35 * (a not in artists)
-        )
+        if preset_active and i in preset_scores:
+            ps = preset_scores[i]
+            f["mood"] = clamp(0.70 * ps + 0.30 * f["mood"]) if "mood" in f else ps
+            if preset_vector or (e_info and e_info["vec"]):
+                f["sound"] = max(f.get("sound", 0.0), ps)
+
+        base = weighted(f, score_weights)
+        if c["explore"] > 0 and bandit is not None and bandit_theta is not None:
+            b_score = bandit.score_with_theta(bandit_theta, f, now=now)
+            score = (1 - c["explore"]) * base + c["explore"] * (
+                0.60 * b_score + 0.22 * random.random() + 0.18 * (a not in artists)
+            )
+        elif c["explore"] > 0:
+            score = (1 - c["explore"]) * base + c["explore"] * (
+                0.65 * random.random() + 0.35 * (a not in artists)
+            )
+        else:
+            score = base
+
         pools[fresh].append((score, i, f, base))
+        mv = e_info["mood_vec"] if e_info else None
+        mv_energy = mv[4] if mv and len(mv) >= 7 else None
+        mv_valence = mv[5] if mv and len(mv) >= 7 else None
+        mv_bpm = (60.0 + 140.0 * mv[6]) if mv and len(mv) >= 7 else None
+        track_attrs[i] = {
+            "artist": a,
+            "album": tracks_album.get(i, ""),
+            "cluster_id": e_info["cluster_id"] if e_info else None,
+            "tags": (set(t_tags) if t_tags else set()) | m.get("genres", set()),
+            "energy": m.get("energy") if m.get("energy") is not None else mv_energy,
+            "valence": m.get("valence") if m.get("valence") is not None else mv_valence,
+            "bpm": m.get("bpm") if m.get("bpm") is not None else mv_bpm,
+        }
+
     for pool in pools.values():
         pool.sort(reverse=True)
-    result = []
-    history = [tracks[i][0] for i in tail if i in tracks]
-    for pos in range(count):
-        prefer = round((pos + 1) * c["novelty"]) > sum(x["fresh"] for x in result)
-        chosen = None
-        blocked = set(history[-c["spacing"] :]) if c["spacing"] else set()
-        for fresh in (prefer, not prefer):
-            for idx, (_, i, _, _) in enumerate(pools[fresh]):
-                if tracks[i][0] not in blocked and tracks[i][1] not in unique:
-                    chosen = pools[fresh].pop(idx)
-                    break
-            if chosen:
-                break
-        if not chosen:
-            break
-        score, i, f, base = chosen
-        history.append(tracks[i][0])
-        unique.add(tracks[i][1])
-        result.append(
-            dict(
-                id=i,
-                fresh=fresh,
-                score=round(score, 4),
-                affinity=round(base, 4),
-                features={k: round(v, 4) for k, v in f.items()},
-                weights=weights,
-            )
-        )
-    if len(result) < count and any(pools.values()):
-        stats["spacing"] = sum(len(p) for p in pools.values())
+
+    result, remaining = mmr_select(
+        pools,
+        tracks,
+        track_attrs,
+        tail,
+        count,
+        c["novelty"],
+        c["spacing"],
+        c["explore"],
+        score_weights,
+    )
+    if remaining:
+        stats["spacing"] = remaining
     return result, stats

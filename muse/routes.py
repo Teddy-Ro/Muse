@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, abort, current_app, jsonify
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from engine import norm
@@ -154,6 +154,23 @@ def source_routes(jobs, public, body):
         ready, is_streaming = queue.ensure_stream(tid, preferred=preferred, wait_complete=False)
         row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
         return jsonify(id=tid, ready=ready, streaming=is_streaming, track=public(row))
+
+    @api.post("/replace")
+    def replace_version():
+        data = body()
+        tid = data.get("id")
+        if type(tid) is not int or tid <= 0:
+            raise ValueError("Укажи трек")
+        try:
+            source, query, ref, song = selection().loads(str(data["token"]), max_age=1800)
+        except BadSignature:
+            raise ValueError("Обнови результаты поиска") from None
+        queue = jobs()
+        if not queue.db.execute("select 1 from tracks where id=?", (tid,)).fetchone():
+            abort(404)
+        tid, count = queue.replace_version(tid, source, query, ref, song)
+        row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
+        return jsonify(id=tid, queued=count, track=public(row))
 
     @api.post("/jobs")
     def enqueue():

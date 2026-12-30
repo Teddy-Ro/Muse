@@ -8,6 +8,28 @@ from typing import Protocol
 
 from engine import norm
 
+VERSION_ALIASES = {
+    "ремикс": "remix",
+    "лайв": "live",
+    "акустика": "acoustic",
+    "акустическая": "acoustic",
+    "акустический": "acoustic",
+    "кавер": "cover",
+    "инструментал": "instrumental",
+    "инструментальная": "instrumental",
+    "инструментальный": "instrumental",
+    "концерт": "concert",
+    "концертная": "concert",
+    "концертный": "concert",
+    "демо": "demo",
+    "мэшап": "mashup",
+    "замедленная": "slowed",
+    "замедленный": "slowed",
+    "ускоренная": "sped",
+    "ускоренный": "sped",
+    "караоке": "karaoke",
+}
+
 VERSION_QUALIFIERS = frozenset(
     {
         "live",
@@ -26,6 +48,7 @@ VERSION_QUALIFIERS = frozenset(
         "demo",
         "tribute",
         "mashup",
+        *VERSION_ALIASES,
     }
 )
 
@@ -106,7 +129,7 @@ def _tokens(text: str) -> set[str]:
 
 
 def _version_tokens(text: str) -> set[str]:
-    return _tokens(text) & VERSION_QUALIFIERS
+    return {VERSION_ALIASES.get(tok, tok) for tok in _tokens(text) if tok in VERSION_QUALIFIERS}
 
 
 def _compatible_version(wanted_title: str, candidate_title: str) -> bool:
@@ -130,7 +153,8 @@ def _similarity(left: str, right: str) -> float:
     if a == b:
         return 1.0
     seq = SequenceMatcher(None, a, b).ratio()
-    ta, tb = _tokens(a), _tokens(b)
+    ta = {VERSION_ALIASES.get(t, t) for t in _tokens(a)}
+    tb = {VERSION_ALIASES.get(t, t) for t in _tokens(b)}
     jaccard = len(ta & tb) / len(ta | tb) if ta and tb else 0.0
     return max(seq, jaccard)
 

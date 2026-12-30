@@ -128,6 +128,10 @@ class Jobs:
                 )
                 return tid, 0
             self.db.execute("update tracks set liked=1,disliked=0,skipped=0 where id=?", (tid,))
+            try:
+                self.db.execute("update tracks set candidate=0 where id=?", (tid,))
+            except sqlite3.OperationalError:
+                pass
             self.db.execute(
                 "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
                 (tid, "like", time.time(), 1.0, "{}"),
@@ -170,6 +174,47 @@ class Jobs:
             if not tid:
                 raise ValueError("Нет исполнителя или названия")
             count = self.enqueue([tid], source=source, query=query, ref=ref)
+        if song.get("cover_url"):
+            _save_cover_bg(self.root, tid, song["cover_url"])
+        return tid, count
+
+    def replace_version(self, tid: int, source: str, query: str, ref: str, song: dict) -> tuple[int, int]:
+        """Replace audio on an existing track without changing artist, title, likes, playlists, or history."""
+        if source not in self.enabled():
+            raise ValueError("Разреши этот источник в настройках")
+        active = streams.get(tid)
+        if active is not None:
+            streams.unregister(tid, active)
+        old_path = ""
+        should_delete = False
+        with self.db:
+            self.db.execute("begin immediate")
+            row = self.db.execute("select id, path, stream, meta from tracks where id=?", (tid,)).fetchone()
+            if not row:
+                raise ValueError("Трек не найден")
+            old_path = row["path"] or ""
+            meta = json.loads(row["meta"] or "{}")
+            for key in ("youtube", "share", "openverse"):
+                meta.pop(key, None)
+            self.db.execute(
+                "update tracks set path='', stream='', meta=? where id=?",
+                (json.dumps(meta), tid),
+            )
+            if old_path.startswith(("files/", "cache/")):
+                other = self.db.execute(
+                    "select 1 from tracks where path=? and id!=? limit 1", (old_path, tid)
+                ).fetchone()
+                should_delete = other is None
+            count = self.enqueue([tid], source=source, query=query, ref=ref)
+        if should_delete:
+            target = (self.root / old_path).resolve()
+            if target.is_relative_to(self.root.resolve()):
+                target.unlink(missing_ok=True)
+        elif old_path.startswith("cloud/"):
+            cache_dir = self.root / "cache"
+            if cache_dir.is_dir():
+                for cached_file in cache_dir.glob(f"{tid}.*"):
+                    cached_file.unlink(missing_ok=True)
         if song.get("cover_url"):
             _save_cover_bg(self.root, tid, song["cover_url"])
         return tid, count
@@ -592,7 +637,8 @@ class Jobs:
 
     def attach(self, job, name, hit, duration):
         asset = hit.asset
-        staged = self._download_context(asset, duration or hit.song.duration)
+        expected_duration = (hit.song.duration or 0) if job["ref"] else (duration or hit.song.duration)
+        staged = self._download_context(asset, expected_duration)
         stored_path = ""
         cover_url = hit.song.cover_url
         with staged as file, self.db:

@@ -1,0 +1,18 @@
+# Muse RecSys v2 — GPU / CPU Audio Feature Worker Dependencies
+# Target: Kaggle 2x NVIDIA Tesla T4 (30 GPU-hrs/week free) or local Linux/Windows/macOS CPU/GPU.
+# Note: Muse VPS server (.venv) does NOT need these — it remains pure stdlib.
+
+torch>=2.1.0
+torchaudio>=2.1.0
+transformers>=4.40.0
+accelerate>=0.28.0
+huggingface-hub>=0.22.0
+numpy>=1.26.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+soundfile>=0.12.1
+umap-learn>=0.5.5
+
+# Optional Essentia / Discogs-EffNet extractor (Linux x86_64 wheels):
+# essentia>=2.1b6.dev1110
+# essentia-tensorflow>=2.1b6.dev1110

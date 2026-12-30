@@ -1,18 +1,21 @@
 """Local LRU cache for cloud copies and downloaded tracks; liked tracks stay permanent."""
 
 import hashlib
+import logging
 import shutil
 import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Any
 
 from library import EXT, audio_info, upsert
 
 from .covers import extract_embedded_cover
 from .network import ProviderError
 
+log = logging.getLogger(__name__)
 cache_lock = threading.Lock()
 
 
@@ -22,6 +25,7 @@ class LibraryCache:
     root: Path
     cloud: str | None
     limit: int
+    gdrive: Any = None
 
     def resolve(self, t, protect=()):
         path = t["path"]
@@ -32,6 +36,8 @@ class LibraryCache:
                     cached.touch()
                     return cached
             raise FileNotFoundError()
+        if path.startswith("gdrive/"):
+            return self._resolve_gdrive(t, path, protect)
         if not path.startswith("cloud/"):
             return self.root / path
         if not self.cloud:
@@ -119,20 +125,70 @@ class LibraryCache:
                 src.replace(target)
             self.db.execute("update tracks set path=? where id=?", (relative, tid))
 
+    def _resolve_gdrive(self, t, path: str, protect=()) -> Path:
+        suffix = Path(path[7:]).suffix.lower()
+        cache = self.root / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        dst = cache / (str(t["id"]) + suffix)
+        with cache_lock:
+            if dst.is_file():
+                dst.touch()
+                return dst
+        if self.gdrive is None or not self.gdrive.is_configured():
+            raise FileNotFoundError()
+        with tempfile.NamedTemporaryFile(dir=self.root, prefix=".gdrive-dl-", suffix=suffix, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            try:
+                self.gdrive.fetch_to_cache(path, tmp_path)
+            except Exception as exc:
+                log.warning("Failed to fetch %s from GDrive: %s", path, exc)
+                raise FileNotFoundError() from exc
+            size = tmp_path.stat().st_size
+            if size > self.limit or shutil.disk_usage(self.root).free < size + 100 * 1024**2:
+                raise FileNotFoundError()
+            with cache_lock:
+                if dst.is_file():
+                    dst.touch()
+                    return dst
+                row = self.db.execute("select path from tracks where id=?", (t["id"],)).fetchone()
+                if not row or row[0] != path:
+                    raise FileNotFoundError()
+                evict = self.eviction_plan(cache, size, protect)
+                if evict is None:
+                    raise FileNotFoundError()
+                self._evict(evict)
+                tmp_path.replace(dst)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return dst
+
     def _evict(self, files: list[Path]) -> None:
         if not files:
             return
-        names = [f"cache/{f.name}" for f in files]
+        gdrive_ready = bool(self.gdrive is not None and self.gdrive.is_configured())
+        updates: list[tuple[str, str]] = []
         for f in files:
+            name = f"cache/{f.name}"
+            new_path = ""
+            if gdrive_ready and f.is_file():
+                row = self.db.execute("select id from tracks where path=?", (name,)).fetchone()
+                if row:
+                    try:
+                        new_path = self.gdrive.archive_file(int(row[0]), f)
+                    except Exception as exc:
+                        log.warning("GDrive archive during cache eviction failed for %s: %s", name, exc)
+                        new_path = ""
             f.unlink(missing_ok=True)
-        # Only clear cache/ tracks; cloud/ tracks keep their original path.
+            updates.append((new_path, name))
+        # Only update cache/ tracks; cloud/ and already-archived gdrive/ tracks keep their path.
         if self.db.in_transaction:
-            for name in names:
-                self.db.execute("update tracks set path='' where path=?", (name,))
+            for new_path, name in updates:
+                self.db.execute("update tracks set path=? where path=?", (new_path, name))
         else:
             with self.db:
-                for name in names:
-                    self.db.execute("update tracks set path='' where path=?", (name,))
+                for new_path, name in updates:
+                    self.db.execute("update tracks set path=? where path=?", (new_path, name))
 
     def eviction_plan(self, cache, size, protect):
         files = sorted(cache.glob("*"), key=lambda p: p.stat().st_mtime)

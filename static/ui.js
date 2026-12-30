@@ -32,21 +32,23 @@ const sourceIcon = (k) =>
     ? 'heart'
     : k === 'list' || k === 'playlist'
       ? 'list-music'
-      : k === 'artist'
-        ? 'mic'
-        : k === 'album'
-          ? 'disc-3'
-          : k === 'track'
-            ? 'music-2'
-            : k === 'flow'
-              ? 'radio'
-              : k === 'search'
-                ? 'search'
-                : k === 'history'
-                  ? 'history'
-                  : k === 'manual'
-                    ? 'list-end'
-                    : 'layers'
+      : k === 'vibe' || k === 'preset'
+        ? 'sparkles'
+        : k === 'artist'
+          ? 'mic'
+          : k === 'album'
+            ? 'disc-3'
+            : k === 'track'
+              ? 'music-2'
+              : k === 'flow'
+                ? 'radio'
+                : k === 'search'
+                  ? 'search'
+                  : k === 'history'
+                    ? 'history'
+                    : k === 'manual'
+                      ? 'list-end'
+                      : 'layers'
 const tagSource = (t, src) => ({
   ...t,
   queueSource: src || t.queueSource || { type: 'library', name: 'Library', id: null },
@@ -79,9 +81,28 @@ function brandMark(withWord = false) {
 const navItems = [
   ['listen', 'audio-lines', 'Listen'],
   ['flow', 'compass', 'Flow'],
+  ['map', 'orbit', 'Карта'],
   ['library', 'library', 'Library'],
   ['history', 'history', 'History'],
 ]
+
+const VIBE_COLORS = [
+  '#e63946',
+  '#4ea8de',
+  '#52c480',
+  '#f4a261',
+  '#a78bfa',
+  '#2ec4b6',
+  '#e9c46a',
+  '#f472b6',
+  '#60a5fa',
+  '#fb7185',
+  '#34d399',
+  '#c084fc',
+  '#fbbf24',
+  '#38bdf8',
+]
+const vibeColor = (idx) => VIBE_COLORS[Math.abs(Number(idx) || 0) % VIBE_COLORS.length]
 
 const modes = {
   mix: ['Flow', 'Favorites and fresh picks tuned to your taste', 'audio-lines'],
@@ -120,6 +141,8 @@ const sources = {
   all: 'Entire library',
   liked: 'Favorites',
   recent: 'Recent',
+  vibe: 'Мой вайб',
+  preset: 'Настроение',
   album: 'Album',
   artist: 'Artist',
   track: 'Track',
@@ -199,6 +222,15 @@ let loadingMore = false
 let searchSeq = 0
 let justShuffled = false
 let shuffleTimer = null
+let liveVibe = null
+let vibesList = []
+let editingVibeId = null
+let mapData = null
+let mapSelected = null
+let mapCleanup = null
+let loadingCurrent = false
+let customPresetVector = null
+let customPresetLabel = ''
 
 const preparingIds = new Set()
 const failedIds = new Set()
@@ -328,6 +360,7 @@ function availState(t) {
   if (preparingIds.has(t.id) || t.storage === 'streaming') return 'loading'
   if (failedIds.has(t.id)) return 'failed'
   if (t.storage === 'file' || t.storage === 'cache') return 'device'
+  if (t.storage === 'gdrive') return 'gdrive'
   if (t.storage === 'cloud' || t.storage === 'stream' || t.playable) return 'server'
   return 'missing'
 }
@@ -339,6 +372,9 @@ function availIcon(t, clickable = true) {
   }
   if (st === 'device') {
     return `<span class="avail device" title="Cached on device"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#f4f3ef" stroke-width="1.45"/><path d="M5.4 8.2L7.1 9.9L10.8 6.2" stroke="#f4f3ef" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
+  }
+  if (st === 'gdrive') {
+    return `<span class="avail gdrive" title="В архиве Google Drive">${icon('cloud')}</span>`
   }
   if (st === 'server') {
     return `<span class="avail server" title="Available on server"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#f4f3ef" stroke-width="1.45"/></svg></span>`
@@ -369,6 +405,16 @@ function coverEl(t, opts = {}) {
 }
 
 function sourceName() {
+  if (c.source === 'preset') {
+    if (c.seed === 'custom' && customPresetLabel) return customPresetLabel
+    const found = (state.clapPresets || []).find((p) => String(p.id) === String(c.seed))
+    return found ? found.name : sources.preset
+  }
+  if (c.source === 'vibe') {
+    const allVibes = vibesList.length ? vibesList : state.vibes || []
+    const found = allVibes.find((v) => String(v.id) === String(c.seed))
+    return found ? found.name : sources.vibe
+  }
   if (c.source === 'album') {
     const raw = String(c.seed || '')
     return raw.includes('\n') ? raw.split('\n', 2)[1] : raw || sources.album
@@ -380,6 +426,28 @@ function sourceName() {
       artist: c.seed,
     }[c.source] || sources[c.source]
   )
+}
+
+function renderLiveVibeChip() {
+  if (!waveMode || !liveVibe?.active || !liveVibe?.label) return ''
+  const text = liveVibe.label.startsWith('Вайб') ? liveVibe.label : `Вайб: ${liveVibe.label}`
+  return `<div class="vibe-chip" title="Живой вайб сессии">
+    <span class="vibe-chip-dot" aria-hidden="true"></span>
+    <span class="vibe-chip-text ellipsis">${e(text)}</span>
+    <button class="vibe-chip-reset" data-act="resetVibe" title="Сбросить вайб сессии" aria-label="Сбросить вайб сессии">${icon('x')}</button>
+  </div>`
+}
+
+function syncListenQueueAndVibe() {
+  if (page !== 'listen') return
+  const slot = $('#liveVibeSlot')
+  if (slot) slot.innerHTML = renderLiveVibeChip()
+  const list = $('#queueScroll .track-list')
+  if (list) {
+    const pastSlice = past.slice(-20)
+    const hasAny = pastSlice.length > 0 || Boolean(current) || queue.length > 0
+    if (hasAny) list.innerHTML = renderQueueItemsHtml(pastSlice, current, queue)
+  }
 }
 
 function syncAmbient() {
@@ -610,10 +678,11 @@ function renderQueueItemsHtml(pastItems, currentItem, upcomingItems) {
 // --- Screen 1: Listen (Hero + Unified Queue Timeline) ---
 function renderListen() {
   const t = current
-  const isFlow = playContext.type === 'flow'
+  const isFlow = playContext.type === 'flow' || playContext.type === 'vibe'
   const ctxName = isFlow ? modes[c.mode][0] : playContext.name
-  const isPrep = t && (preparingIds.has(t.id) || t.storage === 'streaming')
+  const isPrep = Boolean(t && (preparingIds.has(t.id) || (loadingCurrent && audio.paused)))
   const ctxTypeLabel = { album: 'Album', artist: 'Artist', playlist: 'Playlist', library: 'Library', search: 'Search' }
+  const idleVibes = (vibesList.length ? vibesList : state.vibes || []).slice(0, 6)
 
   const heroHtml = t
     ? `<section class="hero-stage">
@@ -638,6 +707,7 @@ function renderListen() {
                    <button class="source-chip" data-act="go" data-id="flow">To Flow</button>`
             }
           </div>
+          <div id="liveVibeSlot" class="live-vibe-slot">${renderLiveVibeChip()}</div>
           <div class="hero-now" style="--length:${t.title.length}">
             <h1>${e(t.title)}</h1>
             <div class="hero-artist-row"><p>${e(t.artist)}</p></div>
@@ -657,7 +727,7 @@ function renderListen() {
             ${availIcon(t, true)}
             <button class="subtle" data-act="less" data-id="${t.id}" aria-label="Less like this" title="Less like this">${icon('heart-off')}</button>
             <button class="solid" data-act="prev" aria-label="Previous">${icon('skip-back')}</button>
-            <button class="solid main-play" data-act="pause" aria-label="${audio.paused ? 'Play' : 'Pause'}">${icon(isPrep ? 'loader' : audio.paused ? 'play' : 'pause', isPrep ? 'spin' : '')}</button>
+            <button class="solid main-play" data-act="pause" aria-label="${isPrep || !audio.paused ? 'Pause' : 'Play'}" title="${isPrep ? 'Отменить загрузку' : audio.paused ? 'Play' : 'Pause'}">${icon(isPrep ? 'loader' : audio.paused ? 'play' : 'pause', isPrep ? 'spin' : '')}</button>
             <button class="solid" data-act="next" aria-label="Next">${icon('skip-forward')}</button>
             <button class="${t.liked ? 'liked' : ''}" data-act="${t.liked ? 'unlike' : 'like'}" data-id="${t.id}" aria-label="${t.liked ? 'Remove like' : 'Like'}">${icon('heart')}</button>
             <button class="subtle" data-act="menu" data-id="${t.id}" aria-label="More" title="More">${icon('ellipsis')}</button>
@@ -680,8 +750,25 @@ function renderListen() {
           </div>
           <div class="wrap" style="margin-top:28px">
             <button class="btn primary" data-act="launch">${icon('play')}<span>Start Flow</span></button>
+            <button class="btn" data-act="go" data-id="map">${icon('orbit')}<span>Карта</span></button>
             <button class="btn" data-act="import">${icon('plus')}<span>Add music</span></button>
           </div>
+          ${
+            idleVibes.length
+              ? `<div class="idle-vibes-strip">
+                  <span class="kicker">Мои вайбы</span>
+                  <div class="wrap">${idleVibes
+                    .map(
+                      (v, idx) => `<button class="vibe-pill" data-act="launchVibe" data-id="${v.id}">
+                        <i class="vibe-dot" style="background:${vibeColor(idx)}"></i>
+                        <span>${e(v.name)}</span>
+                        <span class="mono faint">${v.count || 0}</span>
+                      </button>`,
+                    )
+                    .join('')}</div>
+                </div>`
+              : ''
+          }
         </div>
       </section>`
 
@@ -733,16 +820,145 @@ function drawWaveform() {
   ruler.innerHTML = html
 }
 
-// --- Screen 2: Flow ---
+// --- Screen 2: Flow (+ Мои вайбы) ---
+async function ensureVibes(force = false) {
+  if (!force && vibesList.length) return vibesList
+  const r = await api(force ? 'vibes/rebuild' : 'vibes', force ? {} : undefined)
+  vibesList = r.vibes || []
+  if (state) state.vibes = vibesList
+  return vibesList
+}
+
+function renderVibesCardsHtml(list) {
+  if (!list.length) {
+    return `<div class="empty-clean" style="padding:20px 12px">
+      <p>Вайбы пока не собраны. Кластеризация сгруппирует ваши треки и плейлисты по настроению.</p>
+      <button class="btn primary" data-act="rebuildVibes">${icon('sparkles')}<span>Собрать вайбы</span></button>
+    </div>`
+  }
+  return `<div class="vibes-grid">
+    ${list
+      .map((v, idx) => {
+        const active = c.source === 'vibe' && String(c.seed) === String(v.id)
+        const color = vibeColor(idx)
+        const tags = (v.tags || []).slice(0, 3)
+        if (editingVibeId === v.id) {
+          return `<div class="vibe-card is-editing" style="--vibe-color:${color}">
+            <form class="vibe-rename-form" data-vibe-id="${v.id}">
+              <input id="vibeRenameInput" type="text" maxlength="80" value="${e(v.name)}" placeholder="Название вайба" required>
+              <div class="flex" style="margin-top:8px">
+                <button class="btn primary" type="submit">Сохранить</button>
+                <button class="btn ghost" type="button" data-act="cancelRenameVibe">Отмена</button>
+              </div>
+            </form>
+          </div>`
+        }
+        return `<div class="vibe-card ${active ? 'on' : ''}" style="--vibe-color:${color}">
+          <button class="vibe-card-main" data-act="launchVibe" data-id="${v.id}">
+            <div class="vibe-card-top">
+              <span class="vibe-dot" style="background:${color}"></span>
+              <b class="ellipsis">${e(v.name)}</b>
+            </div>
+            <div class="vibe-card-meta">
+              <span class="mono">${v.count || 0} треков</span>
+              ${tags.length ? `<span class="ellipsis">${e(tags.join(' · '))}</span>` : ''}
+            </div>
+          </button>
+          <button class="icon-btn vibe-edit-btn" data-act="startRenameVibe" data-id="${v.id}" title="Переименовать вайб" aria-label="Переименовать вайб">${icon('pencil')}</button>
+        </div>`
+      })
+      .join('')}
+  </div>`
+}
+
+function bindVibeRenameForm(container = document) {
+  const form = container.querySelector('.vibe-rename-form')
+  if (!form) return
+  const inp = form.querySelector('input')
+  if (inp) {
+    inp.focus()
+    inp.select()
+  }
+  form.onsubmit = (ev) => {
+    ev.preventDefault()
+    const cid = Number(form.dataset.vibeId)
+    const name = (inp?.value || '').trim()
+    if (!name) return toast('Введи название вайба')
+    run(async () => {
+      const r = await api('vibes/' + cid, { name })
+      vibesList = r.vibes || vibesList.map((x) => (x.id === cid ? { ...x, name } : x))
+      if (state) state.vibes = vibesList
+      editingVibeId = null
+      toast('Вайб переименован')
+      if (sheet.open && $('#vibeModalList')) renderVibePickerModal()
+      else if (page === 'flow') renderFlowPage()
+      else if (page === 'listen') renderListen()
+    })
+  }
+}
+
+function renderClapPresetsHtml() {
+  const presets = state.clapPresets || []
+  const pillsHtml = presets.length
+    ? `<div class="preset-pills">${presets
+        .map((p, idx) => {
+          const active = c.source === 'preset' && String(c.seed) === String(p.id)
+          return `<button class="preset-pill ${active ? 'on' : ''}" data-act="launchPreset" data-id="${e(p.id)}" title="${e(p.prompt || p.name)}">
+            <i class="vibe-dot" style="background:${vibeColor(idx)}"></i>
+            <span>${e(p.name)}</span>
+            ${p.has_vector ? '<span class="preset-clap-tag">CLAP</span>' : ''}
+          </button>`
+        })
+        .join('')}</div>`
+    : ''
+  const promptHtml = state.localVibeUrl
+    ? `<form class="vibe-prompt-form" data-vibe-prompt-form>
+        <input type="search" maxlength="300" value="${e(customPresetLabel)}" placeholder="Опиши настроение… (напр. ночной мрачный синтвейв)" aria-label="Опиши настроение">
+        <button class="btn primary" type="submit">${icon('sparkles')}<span>Поток</span></button>
+      </form>`
+    : ''
+  return pillsHtml + promptHtml
+}
+
+function bindVibePromptForm(container = document) {
+  const form = container?.querySelector('[data-vibe-prompt-form]')
+  if (!form) return
+  form.onsubmit = (ev) => {
+    ev.preventDefault()
+    const inp = form.querySelector('input')
+    const btnEl = form.querySelector('button[type="submit"]')
+    const text = (inp?.value || '').trim()
+    if (!text) return toast('Опиши настроение текстом')
+    run(async () => {
+      if (btnEl) btnEl.disabled = true
+      try {
+        const res = await api('presets/encode', { text })
+        customPresetVector = res.vector
+        customPresetLabel = text
+        c.source = 'preset'
+        c.seed = 'custom'
+        await save()
+        sheet.close()
+        await launch()
+      } finally {
+        if (btnEl && btnEl.isConnected) btnEl.disabled = false
+      }
+    })
+  }
+}
+
 function renderFlowPage() {
   const [modeName, modeDesc] = modes[c.mode]
-  $('#view').innerHTML = `${renderTopbar('Flow', modeName, `<button class="btn ghost" data-act="tune">${icon('sliders-horizontal')}<span>All settings</span></button>`)}
+  const currentVibes = vibesList.length ? vibesList : state.vibes || []
+  const hasPresets = Boolean((state.clapPresets || []).length || state.localVibeUrl)
+  $('#view').innerHTML = `${renderTopbar('Flow', modeName, `<button class="btn ghost" data-act="go" data-id="map">${icon('orbit')}<span>Карта</span></button><button class="btn ghost" data-act="tune">${icon('sliders-horizontal')}<span>All settings</span></button>`)}
     <div class="page-body">
       <div class="flow-hero">
         <div>
           <span class="kicker dot">Endless stream</span>
           <h1>Tune Flow</h1>
           <p>${e(modeDesc)}. Source: <b style="color:var(--ink)">${e(sourceName())}</b>.</p>
+          ${renderLiveVibeChip()}
         </div>
         <button class="flow-launch-btn" data-act="launch">
           ${icon('play')}
@@ -762,6 +978,29 @@ function renderFlowPage() {
             )
             .join('')}
         </div>
+      </div>
+
+      ${
+        hasPresets
+          ? `<div class="section-block">
+              <div class="section-head">
+                <div class="flex"><strong>Настроения</strong><span class="kicker">${(state.clapPresets || []).length} пресетов</span></div>
+                <span class="kicker">${(state.clapPresets || []).some((p) => p.has_vector) ? 'CLAP active' : 'mood + tags'}</span>
+              </div>
+              <div id="clapPresetsStrip" class="stack" style="gap:12px">${renderClapPresetsHtml()}</div>
+            </div>`
+          : ''
+      }
+
+      <div class="section-block">
+        <div class="section-head">
+          <div class="flex"><strong>Мои вайбы</strong><span class="kicker">${currentVibes.length}</span></div>
+          <div class="flex">
+            <button class="btn ghost" data-act="go" data-id="map">${icon('orbit')}<span>2D Карта</span></button>
+            <button class="btn ghost" data-act="rebuildVibes">${icon('refresh-cw')}<span>Пересобрать вайбы</span></button>
+          </div>
+        </div>
+        <div id="vibesStrip">${renderVibesCardsHtml(currentVibes)}</div>
       </div>
 
       <div class="flow-grid">
@@ -794,6 +1033,8 @@ function renderFlowPage() {
       </div>
     </div>`
 
+  bindVibeRenameForm($('#vibesStrip'))
+  bindVibePromptForm($('#clapPresetsStrip'))
   $$('[data-quick-cfg]').forEach((inp) => {
     inp.oninput = () => {
       const k = inp.dataset.quickCfg
@@ -803,6 +1044,497 @@ function renderFlowPage() {
     }
     inp.onchange = () => run(() => save())
   })
+  if (!vibesList.length && state.stats.total > 0) {
+    ensureVibes(false)
+      .then((list) => {
+        if (page === 'flow' && $('#vibesStrip')) {
+          $('#vibesStrip').innerHTML = renderVibesCardsHtml(list)
+          bindVibeRenameForm($('#vibesStrip'))
+        }
+      })
+      .catch(() => {})
+  }
+}
+
+// --- Screen 2b: Interactive 2D Song Map ---
+async function renderMapPage() {
+  if (mapCleanup) {
+    mapCleanup()
+    mapCleanup = null
+  }
+  const reqGen = ++gen
+  $('#view').innerHTML = `${renderTopbar('Карта', 'Загрузка…', `<button class="btn ghost" data-act="rebuildMap">${icon('refresh-cw')}<span>Пересобрать</span></button>`)}
+    <div class="page-body"><div class="scroll-sentinel">${icon('loader', 'spin')}<span>Строим карту треков…</span></div></div>`
+  const data = await api('map')
+  if (reqGen !== gen || page !== 'map') return
+  mapData = data || { points: [], clusters: [] }
+  const points = mapData.points || []
+  const clusters = mapData.clusters || []
+  if (mapSelected && !points.some((p) => p.id === mapSelected.id)) mapSelected = null
+
+  $('#view').innerHTML = `${renderTopbar(
+    'Карта',
+    `${points.length} треков · ${clusters.length} вайбов`,
+    `<button class="btn ghost" data-act="mapResetView">${icon('rotate-ccw')}<span>Сбросить вид</span></button><button class="btn ghost" data-act="rebuildMap">${icon('refresh-cw')}<span>Пересобрать</span></button>`,
+  )}
+    <div class="page-body map-page-body">
+      ${
+        points.length
+          ? `<div class="map-stage" id="mapStage">
+              <canvas id="songMapCanvas"></canvas>
+              <div class="map-controls">
+                <button class="icon-btn" id="mapZoomIn" title="Приблизить" aria-label="Приблизить">${icon('plus')}</button>
+                <button class="icon-btn" id="mapZoomOut" title="Отдалить" aria-label="Отдалить">${icon('minus')}</button>
+                <button class="icon-btn" id="mapZoomReset" title="Сбросить масштаб" aria-label="Сбросить масштаб">${icon('scan')}</button>
+              </div>
+              <div id="mapTooltip" class="map-tooltip" hidden></div>
+              <div id="mapSelectedBar" class="map-selected-bar" hidden></div>
+            </div>
+            <div class="map-legend-wrap">
+              <div class="section-head"><strong>Вайбы на карте</strong><span class="kicker">Клик по чипу запускает Поток</span></div>
+              <div class="map-legend" id="mapLegend">
+                ${clusters
+                  .map(
+                    (cl, idx) => `<button class="map-legend-chip" data-act="launchVibe" data-id="${cl.id}" data-map-cluster="${cl.id}">
+                      <i class="vibe-dot" style="background:${vibeColor(cl.color_idx ?? idx)}"></i>
+                      <span>${e(cl.name)}</span>
+                      <span class="mono faint">${cl.count}</span>
+                    </button>`,
+                  )
+                  .join('')}
+              </div>
+            </div>`
+          : `<div class="empty-clean">
+              <span class="kicker">2D Карта</span>
+              <h3>Пока нет точек на карте</h3>
+              <p>Добавьте треки в библиотеку или пересоберите вайбы, чтобы увидеть 2D-карту вашей музыки.</p>
+              <div class="wrap">
+                <button class="btn primary" data-act="rebuildMap">${icon('sparkles')}<span>Построить карту</span></button>
+                <button class="btn" data-act="import">${icon('plus')}<span>Add music</span></button>
+              </div>
+            </div>`
+      }
+    </div>`
+
+  if (!points.length) return
+  initSongMapCanvas(points, clusters)
+}
+
+function initSongMapCanvas(points, clusters) {
+  const stage = $('#mapStage')
+  const canvas = $('#songMapCanvas')
+  const tooltip = $('#mapTooltip')
+  const selectedBar = $('#mapSelectedBar')
+  if (!stage || !canvas) return
+  const ctx = canvas.getContext('2d')
+
+  const clusterInfo = new Map()
+  clusters.forEach((cl, idx) => {
+    clusterInfo.set(cl.id, { ...cl, color: vibeColor(cl.color_idx ?? idx) })
+  })
+
+  // Normalize coordinate bounds cleanly into [-0.92, 0.92]
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of points) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  const spanX = Math.max(1e-6, maxX - minX)
+  const spanY = Math.max(1e-6, maxY - minY)
+  const midX = (minX + maxX) / 2
+  const midY = (minY + maxY) / 2
+  const normSpan = Math.max(spanX, spanY) / 2
+
+  const pts = points.map((p) => ({
+    ...p,
+    nx: (p.x - midX) / normSpan,
+    ny: (p.y - midY) / normSpan,
+    color: clusterInfo.get(p.cluster_id)?.color || '#888888',
+    clusterName: clusterInfo.get(p.cluster_id)?.name || 'Без вайба',
+  }))
+
+  // Compute cluster centroids for subtle canvas labels
+  const centroids = []
+  const byCluster = new Map()
+  for (const p of pts) {
+    if (p.cluster_id == null) continue
+    let g = byCluster.get(p.cluster_id)
+    if (!g) {
+      g = { sx: 0, sy: 0, n: 0, info: clusterInfo.get(p.cluster_id) }
+      byCluster.set(p.cluster_id, g)
+    }
+    g.sx += p.nx
+    g.sy += p.ny
+    g.n += 1
+  }
+  for (const g of byCluster.values()) {
+    if (g.n > 0 && g.info) {
+      centroids.push({
+        id: g.info.id,
+        name: g.info.name,
+        color: g.info.color,
+        nx: g.sx / g.n,
+        ny: g.sy / g.n,
+        count: g.n,
+      })
+    }
+  }
+
+  let width = 800
+  let height = 520
+  let dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const cam = { x: 0, y: 0, scale: 1 }
+  let hovered = null
+  let focusCluster = null
+  let dragging = false
+  let moved = false
+  let dragStartX = 0
+  let dragStartY = 0
+  let camStartX = 0
+  let camStartY = 0
+  let rafId = 0
+
+  const baseR = () => Math.min(width, height) * 0.42
+  const toScreen = (nx, ny) => {
+    const r = baseR() * cam.scale
+    return [width / 2 + (nx - cam.x) * r, height / 2 - (ny - cam.y) * r]
+  }
+  const toWorld = (sx, sy) => {
+    const r = baseR() * cam.scale
+    return [cam.x + (sx - width / 2) / r, cam.y - (sy - height / 2) / r]
+  }
+
+  function renderSelectedBar() {
+    if (!selectedBar) return
+    if (!mapSelected) {
+      selectedBar.hidden = true
+      return
+    }
+    const pt = pts.find((p) => p.id === mapSelected.id) || mapSelected
+    selectedBar.hidden = false
+    selectedBar.innerHTML = `<div class="map-sel-meta">
+        <span class="vibe-dot" style="background:${pt.color || '#e63946'}"></span>
+        <div class="grow">
+          <b class="ellipsis">${e(pt.title)}</b>
+          <small class="ellipsis">${e(pt.artist)} · ${e(pt.clusterName || '')}</small>
+        </div>
+      </div>
+      <div class="flex">
+        <button class="btn primary" data-act="mapPlay" data-id="${pt.id}">${icon('play')}<span>Играть</span></button>
+        <button class="btn" data-act="mapFlowTrack" data-id="${pt.id}">${icon('radio')}<span>Поток от трека</span></button>
+        ${ib('mapClearSel', 'x', 'Скрыть')}
+      </div>`
+  }
+
+  function draw() {
+    rafId = 0
+    ctx.save()
+    ctx.scale(dpr, dpr)
+    ctx.clearRect(0, 0, width, height)
+
+    // Subtle dark editorial backdrop grid
+    ctx.fillStyle = '#070707'
+    ctx.fillRect(0, 0, width, height)
+
+    const [cx0, cy0] = toScreen(0, 0)
+    ctx.strokeStyle = 'rgba(255,255,255,0.045)'
+    ctx.lineWidth = 1
+    for (const ring of [0.35, 0.7, 1.05]) {
+      ctx.beginPath()
+      ctx.arc(cx0, cy0, ring * baseR() * cam.scale, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.moveTo(0, cy0)
+    ctx.lineTo(width, cy0)
+    ctx.moveTo(cx0, 0)
+    ctx.lineTo(cx0, height)
+    ctx.stroke()
+
+    // Soft cluster halos
+    for (const cItem of centroids) {
+      if (focusCluster !== null && cItem.id !== focusCluster) continue
+      const [sx, sy] = toScreen(cItem.nx, cItem.ny)
+      const rad = Math.max(36, Math.min(180, 68 * Math.sqrt(cam.scale)))
+      const grad = ctx.createRadialGradient(sx, sy, 2, sx, sy, rad)
+      grad.addColorStop(0, cItem.color + '24')
+      grad.addColorStop(1, cItem.color + '00')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Points
+    const baseSize = Math.max(2.6, Math.min(5.2, 3.2 + Math.log2(Math.max(1, cam.scale)) * 0.75))
+    for (const p of pts) {
+      const [sx, sy] = toScreen(p.nx, p.ny)
+      if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) continue
+      const isCur = current?.id === p.id
+      const isSel = mapSelected?.id === p.id
+      const isHov = hovered?.id === p.id
+      const dimmed = focusCluster !== null && p.cluster_id !== focusCluster
+      let r = baseSize + (p.liked ? 1.15 : 0)
+      if (isCur || isSel || isHov) r += 2.6
+
+      ctx.globalAlpha = dimmed ? 0.14 : p.candidate ? 0.45 : p.liked ? 0.96 : 0.76
+      ctx.beginPath()
+      ctx.arc(sx, sy, r, 0, Math.PI * 2)
+      if (p.candidate) {
+        ctx.strokeStyle = p.color
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+      } else {
+        ctx.fillStyle = p.color
+        ctx.fill()
+      }
+      if (isCur || isSel || isHov) {
+        ctx.globalAlpha = 1
+        ctx.beginPath()
+        ctx.arc(sx, sy, r + 3, 0, Math.PI * 2)
+        ctx.strokeStyle = isCur ? '#ffffff' : '#f4f3ef'
+        ctx.lineWidth = isCur ? 2 : 1.5
+        ctx.stroke()
+      }
+    }
+
+    // Cluster labels
+    ctx.globalAlpha = 1
+    ctx.font = '600 11.5px Manrope, system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (const cItem of centroids) {
+      const [sx, sy] = toScreen(cItem.nx, cItem.ny)
+      if (sx < 24 || sx > width - 24 || sy < 16 || sy > height - 16) continue
+      const dimmed = focusCluster !== null && cItem.id !== focusCluster
+      ctx.globalAlpha = dimmed ? 0.25 : 0.92
+      const label = cItem.name.length > 24 ? cItem.name.slice(0, 23) + '…' : cItem.name
+      const tw = ctx.measureText(label).width
+      const pw = tw + 18
+      const ph = 22
+      ctx.fillStyle = 'rgba(10, 10, 10, 0.78)'
+      ctx.strokeStyle = cItem.color + '88'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.roundRect(sx - pw / 2, sy - ph / 2 - 14, pw, ph, 4)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#f4f3ef'
+      ctx.fillText(label, sx, sy - 14)
+    }
+
+    ctx.restore()
+  }
+
+  function scheduleDraw() {
+    if (!rafId) rafId = requestAnimationFrame(draw)
+  }
+
+  function resize() {
+    const rect = stage.getBoundingClientRect()
+    width = Math.max(280, Math.floor(rect.width))
+    height = Math.max(360, Math.floor(rect.height))
+    dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.floor(width * dpr)
+    canvas.height = Math.floor(height * dpr)
+    canvas.style.width = width + 'px'
+    canvas.style.height = height + 'px'
+    scheduleDraw()
+  }
+
+  function findHit(mx, my) {
+    let best = null
+    let bestD2 = 15 * 15
+    for (const p of pts) {
+      if (focusCluster !== null && p.cluster_id !== focusCluster) continue
+      const [sx, sy] = toScreen(p.nx, p.ny)
+      const dx = sx - mx
+      const dy = sy - my
+      const d2 = dx * dx + dy * dy
+      if (d2 < bestD2) {
+        bestD2 = d2
+        best = p
+      }
+    }
+    return best
+  }
+
+  function updateTooltip(pt, mx, my) {
+    if (!tooltip) return
+    if (!pt) {
+      tooltip.hidden = true
+      return
+    }
+    tooltip.hidden = false
+    tooltip.innerHTML = `<b>${e(pt.artist)} — ${e(pt.title)}</b>
+      <small><i class="vibe-dot" style="background:${pt.color}"></i>${e(pt.clusterName)}${pt.liked ? ' · ♥' : ''}</small>`
+    const pad = 14
+    const left = Math.min(width - 230, Math.max(pad, mx + 14))
+    const top = Math.max(pad, my - 56)
+    tooltip.style.left = left + 'px'
+    tooltip.style.top = top + 'px'
+  }
+
+  const onPointerDown = (ev) => {
+    dragging = true
+    moved = false
+    dragStartX = ev.clientX
+    dragStartY = ev.clientY
+    camStartX = cam.x
+    camStartY = cam.y
+    canvas.classList.add('is-dragging')
+    canvas.setPointerCapture?.(ev.pointerId)
+  }
+
+  const onPointerMove = (ev) => {
+    const rect = canvas.getBoundingClientRect()
+    const mx = ev.clientX - rect.left
+    const my = ev.clientY - rect.top
+    if (dragging) {
+      const dx = ev.clientX - dragStartX
+      const dy = ev.clientY - dragStartY
+      if (Math.hypot(dx, dy) > 4) moved = true
+      const r = baseR() * cam.scale
+      cam.x = camStartX - dx / r
+      cam.y = camStartY + dy / r
+      updateTooltip(null, mx, my)
+      scheduleDraw()
+      return
+    }
+    const hit = findHit(mx, my)
+    if (hit !== hovered) {
+      hovered = hit
+      canvas.style.cursor = hit ? 'pointer' : 'grab'
+      scheduleDraw()
+    }
+    updateTooltip(hit, mx, my)
+  }
+
+  const onPointerUp = (ev) => {
+    if (!dragging) return
+    dragging = false
+    canvas.classList.remove('is-dragging')
+    if (!moved) {
+      const rect = canvas.getBoundingClientRect()
+      const hit = findHit(ev.clientX - rect.left, ev.clientY - rect.top)
+      if (hit) {
+        mapSelected = hit
+        renderSelectedBar()
+        scheduleDraw()
+        run(() => mapPlayTrack(hit.id))
+      }
+    }
+  }
+
+  const onPointerLeave = () => {
+    if (!dragging) {
+      hovered = null
+      updateTooltip(null, 0, 0)
+      scheduleDraw()
+    }
+  }
+
+  const zoomAt = (factor, sx = width / 2, sy = height / 2) => {
+    const [wx, wy] = toWorld(sx, sy)
+    const nextScale = Math.max(0.45, Math.min(18, cam.scale * factor))
+    cam.scale = nextScale
+    const r = baseR() * cam.scale
+    cam.x = wx - (sx - width / 2) / r
+    cam.y = wy + (sy - height / 2) / r
+    scheduleDraw()
+  }
+
+  const onWheel = (ev) => {
+    ev.preventDefault()
+    const rect = canvas.getBoundingClientRect()
+    const factor = ev.deltaY < 0 ? 1.18 : 1 / 1.18
+    zoomAt(factor, ev.clientX - rect.left, ev.clientY - rect.top)
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown)
+  canvas.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointerup', onPointerUp)
+  canvas.addEventListener('pointerleave', onPointerLeave)
+  canvas.addEventListener('wheel', onWheel, { passive: false })
+
+  const zoomInBtn = $('#mapZoomIn')
+  const zoomOutBtn = $('#mapZoomOut')
+  const zoomResetBtn = $('#mapZoomReset')
+  const resetView = () => {
+    cam.x = 0
+    cam.y = 0
+    cam.scale = 1
+    scheduleDraw()
+  }
+  if (zoomInBtn) zoomInBtn.onclick = () => zoomAt(1.35)
+  if (zoomOutBtn) zoomOutBtn.onclick = () => zoomAt(1 / 1.35)
+  if (zoomResetBtn) zoomResetBtn.onclick = resetView
+
+  const legend = $('#mapLegend')
+  const onLegendOver = (ev) => {
+    const chip = ev.target.closest('[data-map-cluster]')
+    const cid = chip ? Number(chip.dataset.mapCluster) : null
+    if (cid !== focusCluster) {
+      focusCluster = cid
+      scheduleDraw()
+    }
+  }
+  const onLegendOut = () => {
+    if (focusCluster !== null) {
+      focusCluster = null
+      scheduleDraw()
+    }
+  }
+  if (legend) {
+    legend.addEventListener('mouseover', onLegendOver)
+    legend.addEventListener('mouseleave', onLegendOut)
+  }
+
+  const ro = new ResizeObserver(resize)
+  ro.observe(stage)
+  resize()
+  renderSelectedBar()
+
+  window.__museMapReset = resetView
+  window.__museMapClearSel = () => {
+    mapSelected = null
+    renderSelectedBar()
+    scheduleDraw()
+  }
+
+  mapCleanup = () => {
+    if (rafId) cancelAnimationFrame(rafId)
+    ro.disconnect()
+    canvas.removeEventListener('pointerdown', onPointerDown)
+    canvas.removeEventListener('pointermove', onPointerMove)
+    canvas.removeEventListener('pointerup', onPointerUp)
+    canvas.removeEventListener('pointerleave', onPointerLeave)
+    canvas.removeEventListener('wheel', onWheel)
+    if (legend) {
+      legend.removeEventListener('mouseover', onLegendOver)
+      legend.removeEventListener('mouseleave', onLegendOut)
+    }
+    delete window.__museMapReset
+    delete window.__museMapClearSel
+  }
+}
+
+async function mapPlayTrack(tid) {
+  const tr = lookup.get(tid) || (await api('track/' + tid))
+  remember([tr])
+  if (!tr.playable && !state.canDownload) {
+    toast('Нет аудио для трека — выберите «Поток от трека» или включите источники')
+    return
+  }
+  stopWave()
+  const mapCtx = { type: 'library', name: 'Карта', id: null }
+  playContext = mapCtx
+  play(tagSource(tr, mapCtx))
 }
 
 // --- Screen 3: Library (Playlists first by recent activity; Liked-only default on Albums/Artists/Tracks) ---
@@ -1480,6 +2212,44 @@ async function renderSettings() {
           </div>
           ${sourceTools.settings(toggle)}
           <div class="box stack">
+            <div class="spread"><h2>Метаданные и обогащение</h2><button class="btn ghost" data-act="runEnrich">${icon('sparkles')}<span>Запустить обогащение</span></button></div>
+            <p>Фоновое обогащение тегами, связями и кандидатами для рекомендаций.</p>
+            ${toggle('enrichment', 'Разрешить фоновое обогащение метаданных', !!state.permissions.enrichment)}
+            ${
+              state.enrich
+                ? `<div class="metrics-row enrich-metrics">
+                    <div><span class="kicker">Библиотека</span><strong>${state.enrich.library ?? state.stats.total}</strong></div>
+                    <div><span class="kicker">С тегами</span><strong>${state.enrich.with_tags ?? 0}</strong></div>
+                    <div><span class="kicker">Со связями</span><strong>${state.enrich.with_links ?? 0}</strong></div>
+                    <div><span class="kicker">Кандидаты</span><strong>${state.enrich.candidates ?? 0}</strong></div>
+                  </div>`
+                : ''
+            }
+          </div>
+          <div class="box stack">
+            <div class="spread">
+              <h2>Google Drive архив и Pre-fetch</h2>
+              <span class="gdrive-status-pill ${state.gdrive?.configured ? 'is-on' : ''}">${state.gdrive?.configured ? e(state.gdrive.remote || 'Подключён') : state.gdrive?.rclone_available ? 'Не настроен (GDRIVE_REMOTE)' : 'rclone не найден'}</span>
+            </div>
+            <p>Холодный архив треков в Google Drive (через rclone) и обмен фичами с GPU/CPU-воркером.</p>
+            ${toggle('prefetch_pool', 'Ночной pre-fetch кандидатов в пул', !!state.permissions.prefetch_pool)}
+            ${
+              state.gdrive
+                ? `<div class="metrics-row enrich-metrics">
+                    <div><span class="kicker">В архиве</span><strong>${state.gdrive.archived_tracks ?? 0}</strong></div>
+                    <div><span class="kicker">Ждут анализа</span><strong>${state.gdrive.pending_audio_features ?? 0}</strong></div>
+                    <div><span class="kicker">Pre-fetch сегодня</span><strong>${state.gdrive.daily_prefetched ?? 0} / ${state.gdrive.daily_limit ?? 500}</strong></div>
+                    <div><span class="kicker">В кеше</span><strong>${state.gdrive.local_cache_tracks ?? 0}</strong></div>
+                  </div>`
+                : ''
+            }
+            ${state.gdrive?.last_sync ? `<small>Последняя синхронизация: ${new Date(state.gdrive.last_sync * 1000).toLocaleString('ru-RU')}</small>` : ''}
+            <div class="wrap">
+              <button class="btn" data-act="gdriveSync">${icon('refresh-cw')}<span>Синхронизировать фичи / манифест</span></button>
+              <button class="btn ghost" data-act="gdrivePrefetch">${icon('download')}<span>Докачать 10 треков в пул</span></button>
+            </div>
+          </div>
+          <div class="box stack">
             <div class="spread"><h2>Artists</h2><button class="btn ghost" data-act="rules">Add rule</button></div>
             <p>Block removes an artist from Flow. Allowlist disables the AI filter for them.</p>
             <div class="flat-list">
@@ -1544,6 +2314,10 @@ async function renderSettings() {
 async function go(p) {
   popover.close()
   disconnectScroll()
+  if (mapCleanup && p !== 'map') {
+    mapCleanup()
+    mapCleanup = null
+  }
   page = p
   sheet.close()
   window.scrollTo(0, 0)
@@ -1555,6 +2329,7 @@ async function go(p) {
   renderMiniPlayer()
   if (p === 'listen') renderListen()
   if (p === 'flow') renderFlowPage()
+  if (p === 'map') await renderMapPage()
   if (p === 'library') await renderLibrary()
   if (p === 'playlist') await renderPlaylistPage()
   if (p === 'album') await renderAlbumPage()
@@ -1576,7 +2351,7 @@ function renderMiniPlayer() {
     return
   }
   const t = current
-  const loading = preparingIds.has(t.id) || t.storage === 'streaming'
+  const loading = Boolean(preparingIds.has(t.id) || (loadingCurrent && audio.paused))
   el.hidden = false
   el.style.setProperty('--p', fraction() * 100 + '%')
   el.innerHTML = `<div class="mini-progress"><i></i></div>
@@ -1586,7 +2361,7 @@ function renderMiniPlayer() {
       <small class="ellipsis">${loading ? 'Loading track…' : e(t.artist)}</small>
     </button>
     ${ib(t.liked ? 'unlike' : 'like', 'heart', t.liked ? 'Remove like' : 'Like', t.id, 'hide-mobile ' + (t.liked ? 'liked' : ''))}
-    <button class="mini-play solid" data-act="pause" aria-label="${audio.paused ? 'Play' : 'Pause'}">${icon(loading ? 'loader' : audio.paused ? 'play' : 'pause', loading ? 'spin' : '')}</button>
+    <button class="mini-play solid" data-act="pause" aria-label="${loading || !audio.paused ? 'Pause' : 'Play'}" title="${loading ? 'Отменить загрузку' : audio.paused ? 'Play' : 'Pause'}">${icon(loading ? 'loader' : audio.paused ? 'play' : 'pause', loading ? 'spin' : '')}</button>
     ${ib('next', 'skip-forward', 'Next')}`
 }
 
@@ -1594,7 +2369,7 @@ function progress() {
   const frac = fraction()
   const p = frac * 100 + '%'
   if ($('#heroSeek')) $('#heroSeek').style.setProperty('--p', p)
-  if ($('#elapsed') && current && !preparingIds.has(current.id) && current.storage !== 'streaming')
+  if ($('#elapsed') && current && !preparingIds.has(current.id) && !(loadingCurrent && audio.paused))
     $('#elapsed').textContent = fmtTime(audio.currentTime)
   if ($('#end') && Number.isFinite(audio.duration)) $('#end').textContent = fmtTime(audio.duration)
   if ($('#seek')) $('#seek').value = frac
@@ -1694,6 +2469,7 @@ function pollStreamingTrack(trackId) {
 
 async function prepareTrack(t, playAfter = false, expectedGen = playGen) {
   if (!state.canDownload) {
+    if (playAfter && expectedGen === playGen) loadingCurrent = false
     if (!t.playable) return sourceTools.enqueue([t])
     return false
   }
@@ -1709,7 +2485,12 @@ async function prepareTrack(t, playAfter = false, expectedGen = playGen) {
       t = lookup.get(t.id) || res.track
     }
     if (res.streaming) pollStreamingTrack(t.id)
+    if (playAfter && expectedGen !== playGen) {
+      syncPlaybackUI()
+      return false
+    }
     if (!res.ready && !t.playable) {
+      if (playAfter && expectedGen === playGen) loadingCurrent = false
       failedIds.add(t.id)
       update(t)
       if (!playAfter || expectedGen === playGen) toast('Failed to download · ' + t.title)
@@ -1719,6 +2500,11 @@ async function prepareTrack(t, playAfter = false, expectedGen = playGen) {
     return true
   } catch (err) {
     preparingIds.delete(t.id)
+    if (playAfter && expectedGen === playGen) loadingCurrent = false
+    if (playAfter && expectedGen !== playGen) {
+      syncPlaybackUI()
+      return false
+    }
     failedIds.add(t.id)
     update(t)
     if (!playAfter || expectedGen === playGen) toast(err.message)
@@ -1727,7 +2513,11 @@ async function prepareTrack(t, playAfter = false, expectedGen = playGen) {
 }
 
 function startAudio(t, restore = null, expectedGen = playGen) {
-  if (expectedGen !== playGen) return
+  if (expectedGen !== playGen) {
+    loadingCurrent = false
+    return
+  }
+  loadingCurrent = restore === null
   audio.src = '/api/play/' + t.id
   audio.onloadedmetadata = () => {
     if (expectedGen !== playGen) return
@@ -1736,7 +2526,16 @@ function startAudio(t, restore = null, expectedGen = playGen) {
       progress()
     }
   }
-  if (restore === null) safePlay().catch((err) => toast(err.message))
+  if (restore === null) {
+    safePlay()
+      .catch((err) => {
+        if (expectedGen === playGen) {
+          loadingCurrent = false
+          syncPlaybackUI()
+          toast(err.message)
+        }
+      })
+  }
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
@@ -1769,6 +2568,8 @@ function play(t, back = false, restore = null, ranges = []) {
   remember([t])
 
   if (!t.playable && state.canDownload && restore === null) {
+    loadingCurrent = true
+    audio.pause()
     syncPlaybackUI()
     run(() => prepareTrack(t, true, myGen))
   } else {
@@ -1787,6 +2588,15 @@ function previous() {
 }
 
 function feedback(t, act, heard = coverage(audio, restoredRanges)) {
+  let queueFeatures
+  if (act === 'progress' && t === current) {
+    queueFeatures = {}
+    for (const item of [t, ...queue.slice(0, 30)]) {
+      if (item?.why?.features && Object.keys(item.why.features).length) {
+        queueFeatures[item.id] = item.why.features
+      }
+    }
+  }
   const payload = {
     ...(act === 'progress' && t === current
       ? {
@@ -1794,6 +2604,7 @@ function feedback(t, act, heard = coverage(audio, restoredRanges)) {
           ranges: heard.ranges,
           queue: queue.slice(0, 30).map((x) => x.id),
           wave: waveMode,
+          queueFeatures,
         }
       : {}),
     id: t.id,
@@ -1824,13 +2635,15 @@ function advance(skip = true) {
     const early = heard.fraction < 0.35
     const recorded = feedback(current, early ? 'skip' : 'leave', heard)
     if (early) {
-      context.push([current.id, -c.skipPenalty])
+      context.push([current.id, -(c.skipPenalty ?? 0.35)])
       context = context.slice(-10)
     }
     const active = waveMode
     run(async () => {
       await recorded
-      if (active && waveMode && queue.length < 4 && !pendingRefill) await refill()
+      if (!active || !waveMode) return
+      if (early) await rebalanceQueue()
+      else if (queue.length < 4 && !pendingRefill) await refill()
     })
   } else if (waveMode && queue.length < 4 && !pendingRefill) {
     run(() => refill())
@@ -1838,6 +2651,7 @@ function advance(skip = true) {
   if (queue.length) play(queue.shift())
   else {
     finished = true
+    loadingCurrent = false
     audio.pause()
     if (waveMode && pendingRefill) awaitingNext = true
     else toast('End of queue')
@@ -1845,12 +2659,36 @@ function advance(skip = true) {
 }
 
 function pause() {
-  if (!audio.paused) {
+  const isPrep = Boolean(current && (preparingIds.has(current.id) || (loadingCurrent && audio.paused)))
+  if (isPrep) {
+    playGen++
+    loadingCurrent = false
+    if (current) preparingIds.delete(current.id)
     audio.pause()
+    syncPlaybackUI()
+    return
+  }
+  if (!audio.paused) {
+    playGen++
+    loadingCurrent = false
+    audio.pause()
+    syncPlaybackUI()
     return
   }
   if (offlineResume) {
     retryOffline()
+    return
+  }
+  if (current && !current.playable && state.canDownload) {
+    const myGen = ++playGen
+    loadingCurrent = true
+    syncPlaybackUI()
+    run(() => prepareTrack(current, true, myGen))
+    return
+  }
+  if (current && (!audio.src || !audio.src.endsWith('/api/play/' + current.id))) {
+    const myGen = ++playGen
+    startAudio(current, null, myGen)
     return
   }
   if (finished) {
@@ -1864,9 +2702,17 @@ function pause() {
 
 function stopWave() {
   waveMode = false
+  liveVibe = null
   awaitingNext = false
   pendingRefill = null
   revision++
+}
+
+function currentFlowContext() {
+  if (c.source === 'vibe' || c.source === 'preset') {
+    return { type: 'vibe', name: sourceName(), id: c.seed }
+  }
+  return { type: 'flow', name: modes[c.mode][0], id: c.mode }
 }
 
 async function requestWave(playAudio, exclude = [], tail = []) {
@@ -1877,17 +2723,65 @@ async function requestWave(playAudio, exclude = [], tail = []) {
     exclude,
     tail,
     context,
+    ...(c.source === 'preset' && Array.isArray(customPresetVector) ? { presetVector: customPresetVector } : {}),
   })
+}
+
+function rebalanceQueue({ resetOffset = false } = {}) {
+  if (!waveMode) return Promise.resolve()
+  const rev = ++revision
+  const flowCtx = currentFlowContext()
+  const off = resetOffset ? 0 : Math.max(0, Math.min(5, Number(c.rebalanceOffset ?? 0)))
+  const pending = api('wave/rebalance', {
+    cfg: c,
+    audio: true,
+    onDemand: Boolean(state.canDownload),
+    exclude: cycle.slice(-1500),
+    tail: recentIds(),
+    context,
+    queue: queue.map((t) => t.id),
+    offset: off,
+    ...(c.source === 'preset' && Array.isArray(customPresetVector) ? { presetVector: customPresetVector } : {}),
+  })
+    .then((r) => {
+      if (rev !== revision || !waveMode) return
+      liveVibe = r.vibe || null
+      const locked = queue.slice(0, off)
+      const lockedIds = new Set(locked.map((t) => t.id))
+      if (current) lockedIds.add(current.id)
+      const pinnedAfter = queue.slice(off).filter((t) => t.queuedByUser && !lockedIds.has(t.id))
+      for (const p of pinnedAfter) lockedIds.add(p.id)
+      const incoming = (r.rows || [])
+        .filter((t) => !lockedIds.has(t.id))
+        .map((t) => tagSource(t, flowCtx))
+      queue = [...locked, ...pinnedAfter, ...incoming]
+      remember(queue)
+      syncListenQueueAndVibe()
+      prefetchQueue()
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (pendingRefill !== pending) return
+      pendingRefill = null
+      if (awaitingNext && waveMode && rev === revision) {
+        awaitingNext = false
+        if (queue.length) play(queue.shift())
+        else toast('No more matching tracks')
+      }
+    })
+  pendingRefill = pending
+  return pending
 }
 
 function refill(reset = false) {
   if (!waveMode) return
   const rev = ++revision
   if (reset) cycle = recentIds()
-  const flowCtx = { type: 'flow', name: modes[c.mode][0], id: c.mode }
+  const flowCtx = currentFlowContext()
   const pending = requestWave(true, cycle.slice(-1500), recentIds())
     .then((r) => {
       if (rev !== revision || !waveMode) return
+      if (r.vibe) liveVibe = r.vibe
       const pinned = queue.filter((t) => t.queuedByUser)
       const keepCount = reset ? 0 : Math.max(state.prefetch || 5, 5)
       const kept = reset ? [] : queue.filter((t) => !t.queuedByUser).slice(0, keepCount)
@@ -1895,7 +2789,7 @@ function refill(reset = false) {
       const incoming = r.rows.filter((t) => !omitted.has(t.id)).map((t) => tagSource(t, flowCtx))
       queue = [...kept, ...incoming, ...pinned]
       remember(queue)
-      if (page === 'listen') renderListen()
+      if (page === 'listen') syncListenQueueAndVibe()
     })
     .finally(() => {
       if (pendingRefill !== pending) return
@@ -1916,8 +2810,9 @@ async function launch() {
   stopWave()
   context = []
   cycle = []
+  liveVibe = null
   waveMode = true
-  const flowCtx = { type: 'flow', name: modes[c.mode][0], id: c.mode }
+  const flowCtx = currentFlowContext()
   playContext = flowCtx
   const rev = ++revision
   const r = await requestWave(true).catch((err) => {
@@ -1925,6 +2820,7 @@ async function launch() {
     throw err
   })
   if (rev !== revision) return
+  liveVibe = r.vibe || null
   if (!r.rows.length) {
     waveMode = false
     modal(
@@ -1954,6 +2850,7 @@ audio.onseeking = () => {
   seekCount++
 }
 audio.onplaying = () => {
+  loadingCurrent = false
   transientFailures = 0
   if (current && !playLogged) {
     playLogged = true
@@ -1963,6 +2860,7 @@ audio.onplaying = () => {
   prefetchQueue()
 }
 audio.onpause = () => {
+  loadingCurrent = false
   syncPlaybackUI()
   checkpoint()
 }
@@ -1971,13 +2869,26 @@ audio.ontimeupdate = () => {
   if (!audio.paused && (!trackTimer || Date.now() - trackTimer > 20000)) checkpoint()
 }
 audio.onended = () => {
+  const endedTrack = current
   const heard = coverage(audio, restoredRanges)
-  const act = heard.fraction < 0.95 ? 'leave' : current.plays ? 'repeat' : 'finish'
+  const act = heard.fraction < 0.95 ? 'leave' : endedTrack.plays ? 'repeat' : 'finish'
+  const shouldRebalance = waveMode && (queue.length > 0 || !pendingRefill) && (act === 'finish' || act === 'repeat')
   finished = true
-  feedback(current, act, heard).catch(() => {})
+  loadingCurrent = false
+  const recorded = feedback(endedTrack, act, heard).catch(() => {})
+  if (shouldRebalance) {
+    context.push([endedTrack.id, act === 'repeat' ? (c.repeatBoost ?? 0.65) : 0.45])
+    context = context.slice(-10)
+    const active = waveMode
+    run(async () => {
+      await recorded
+      if (active && waveMode) await rebalanceQueue()
+    })
+  }
   advance(false)
 }
 audio.onerror = () => {
+  loadingCurrent = false
   if (!current || !audio.error) return
   if (!navigator.onLine || audio.error.code === MediaError.MEDIA_ERR_NETWORK) {
     offlineResume = { position: audio.currentTime, ranges: coverage(audio, restoredRanges).ranges }
@@ -2109,7 +3020,8 @@ function menu(t, anchor) {
   popover.open(
     `<div class="ctx-head">${coverEl(t)}<div class="grow"><b>${e(t.title)}</b><small>${e(t.artist)}</small></div>${availIcon(t, false)}</div>
     ${t.playable ? item('pick', 'play', 'Play') + item('playNext', 'skip-forward', 'Play next') + item('enqueue', 'list-end', 'Add to queue') : item('prepare', 'download', 'Download track') + item('attach', 'upload', 'Attach audio file')}
-    ${!t.playable ? item('sourceOne', 'search', 'Find audio automatically') + item('sourceSearch', 'music-2', 'Choose version') : ''}
+    ${item('replaceVersion', 'refresh-cw', 'Заменить аудио-версию')}
+    ${!t.playable ? item('sourceOne', 'search', 'Find audio automatically') : ''}
     <div class="ctx-sep"></div>
     ${item('addTo', 'list-plus', 'Add to playlist')}
     ${canRemoveFromList ? item('removeFrom', 'list-minus', 'Remove from playlist') : ''}
@@ -2133,7 +3045,138 @@ function menu(t, anchor) {
   )
 }
 
+function openReplaceVersionModal(t) {
+  if (!t) return
+  const enabledSources = state.sources.filter((name) => state.permissions[name])
+  if (!enabledSources.length) {
+    modal(
+      'Заменить аудио-версию',
+      '<p>Включите хотя бы один музыкальный источник в настройках, чтобы выбрать другую версию трека.</p>' +
+        btn('go', 'settings-2', 'Открыть настройки', 'primary', 'settings'),
+    )
+    return
+  }
+  const initialQuery = `${t.artist} ${t.title}`.trim()
+  modal(
+    'Заменить аудио-версию',
+    `<div class="replace-target">
+      <b>${e(t.artist)} — ${e(t.title)}</b>
+      <small>Название, артист, лайки, плейлисты и история прослушиваний останутся без изменений.</small>
+    </div>
+    <form id="replaceForm" class="stack">
+      <label class="field">Источник<select class="compact-select" name="source"><option value="all">Все включённые источники</option>${enabledSources
+        .map((key) => `<option value="${key}">${e(sourceShortLabels[key] || key)}</option>`)
+        .join('')}</select></label>
+      <label class="field">Поисковый запрос<input required name="query" type="search" maxlength="600" value="${e(initialQuery)}" placeholder="Артист, трек или ремикс"></label>
+      <button class="primary" type="submit">Найти версии</button>
+    </form>
+    <div id="replaceResults" class="stack"></div>`,
+  )
+  const form = sheet.querySelector('#replaceForm')
+  const results = sheet.querySelector('#replaceResults')
+
+  async function doSearch() {
+    const submit = form.querySelector('button[type="submit"]')
+    if (submit) submit.disabled = true
+    results.innerHTML = `<div class="scroll-sentinel">${icon('loader', 'spin')}<span>Ищем версии…</span></div>`
+    try {
+      const payload = Object.fromEntries(new FormData(form))
+      const { rows } = await api('sources/search', payload)
+      results.innerHTML =
+        rows
+          .map(
+            (song, idx) => `<div class="spread replace-row">
+              <div class="grow">
+                <b>${e(song.title)}</b><br>
+                <small>${e(song.artist)}${song.album ? ' · ' + e(song.album) : ''}${song.duration ? ' · ' + fmtTime(song.duration) : ''} · ${e(sourceShortLabels[song.source] || song.source || '')}</small>
+              </div>
+              <button class="tinted" data-replace-idx="${idx}">Выбрать</button>
+            </div>`,
+          )
+          .join('') || '<p>Ничего не найдено. Попробуйте изменить запрос или источник.</p>'
+      results.onclick = (ev) => {
+        const pickBtn = ev.target.closest('[data-replace-idx]')
+        if (!pickBtn || pickBtn.disabled) return
+        const chosen = rows[Number(pickBtn.dataset.replaceIdx)]
+        if (!chosen) return
+        pickBtn.disabled = true
+        run(async () => {
+          try {
+            const res = await api('sources/replace', { id: t.id, token: chosen.token })
+            if (current?.id === t.id) {
+              playGen++
+              loadingCurrent = false
+              preparingIds.delete(t.id)
+              audio.pause()
+              audio.removeAttribute('src')
+              audio.load()
+            }
+            if (res.track) {
+              remember([res.track])
+              update(res.track)
+            }
+            sourceTools.watch()
+            sheet.close()
+            toast('Новая аудио-версия поставлена в очередь')
+          } catch (err) {
+            pickBtn.disabled = false
+            throw err
+          }
+        })
+      }
+    } catch (err) {
+      results.innerHTML = `<p>${e(err.message)}</p>`
+    } finally {
+      if (submit) submit.disabled = false
+    }
+  }
+
+  form.onsubmit = (ev) => {
+    ev.preventDefault()
+    run(doSearch)
+  }
+  run(doSearch)
+}
+
+function renderVibePickerModal() {
+  const list = vibesList.length ? vibesList : state.vibes || []
+  sheet.classList.add('picker-modal')
+  modal(
+    'Мои вайбы',
+    `<div class="spread" style="margin-bottom:4px">
+      <span class="muted">Автоматические кластеры вашего вкуса</span>
+      <button class="btn ghost" data-act="rebuildVibes">${icon('refresh-cw')}<span>Пересобрать</span></button>
+    </div>
+    <div id="vibeModalList">${renderVibesCardsHtml(list)}</div>`,
+  )
+  bindVibeRenameForm($('#vibeModalList'))
+}
+
+function renderPresetPickerModal() {
+  sheet.classList.add('picker-modal')
+  modal(
+    'Настроения',
+    `<div class="stack" style="gap:14px">
+      <span class="muted">Выберите настроение для мгновенного запуска Потока</span>
+      <div id="presetModalBody" class="stack" style="gap:12px">${renderClapPresetsHtml()}</div>
+    </div>`,
+  )
+  bindVibePromptForm($('#presetModalBody'))
+}
+
 async function setSource(src, seed = '') {
+  if (src === 'preset' && !seed) {
+    renderPresetPickerModal()
+    return
+  }
+  if (src === 'vibe' && !seed) {
+    renderVibePickerModal()
+    if (!vibesList.length) {
+      await ensureVibes(false)
+      if (sheet.open && $('#vibeModalList')) renderVibePickerModal()
+    }
+    return
+  }
   if (src === 'list' && !seed) {
     sheet.classList.add('picker-modal')
     modal(
@@ -2245,6 +3288,10 @@ async function setSource(src, seed = '') {
     return
   }
 
+  if (src !== 'preset') {
+    customPresetVector = null
+    customPresetLabel = ''
+  }
   c.source = src
   c.seed = String(seed)
   await save()
@@ -2325,6 +3372,7 @@ function tune() {
     ${presetNames.length ? '<div class="wrap">' + presetNames.map((p) => btn('preset', 'bookmark', e(p), 'btn', p)).join('') + '</div>' : ''}
     ${['novelty', 'similarity', 'explore', 'recent'].map((k) => rangeRow(k)).join('')}
     ${numRow('spacing', 'Artist spacing (tracks)')}
+    <label class="flat-row"><span>Перестраивать очередь с трека № <small style="display:block">0 — перестроить сразу со следующего</small></span><input type="number" min="0" max="5" step="1" data-key="rebalanceOffset" value="${draft.rebalanceOffset ?? 0}"></label>
     <details><summary>Sound & mood</summary><div class="stack">${rangeRow('energy')}${rangeRow('valence')}${rangeRow('popularity')}${toggle('strict', 'Known values only')}<label class="field">Vocals<select data-key="vocals">${VOCAL_OPTIONS.map(([val, label]) => `<option value="${val}" ${draft.vocals === val ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></details>
     <details><summary>Years, genres & languages</summary><div class="stack">${numRow('start', 'Year from')}${numRow('end', 'Year to')}${txtRow('genres', 'Genres')}${txtRow('noGenres', 'Exclude genres')}${txtRow('languages', 'Languages')}${txtRow('noLanguages', 'Exclude languages')}</div></details>
     <details><summary>Familiarity & repeats</summary><div class="stack">${rangeRow('familiar')}${toggle('knownLists', 'Treat playlists as familiar')}${toggle('dedup', 'Group duplicates & remasters')}${toggle('splitVersions', 'Separate remixes & versions')}${numRow('cooldown', 'Skip cooldown (days)')}${numRow('forgotten', 'Forgotten after (days)')}</div></details>
@@ -2338,7 +3386,8 @@ function tune() {
   $$('dialog [data-key]').forEach((x) => {
     x.oninput = () => {
       const k = x.dataset.key
-      const v = x.type === 'checkbox' ? x.checked : ['range', 'number'].includes(x.type) ? Number(x.value) : x.value
+      let v = x.type === 'checkbox' ? x.checked : ['range', 'number'].includes(x.type) ? Number(x.value) : x.value
+      if (k === 'rebalanceOffset') v = Math.max(0, Math.min(5, Math.round(Number(v) || 0)))
       if (k in models) {
         if (draft.auto) draft.weights = { ...state.learned }
         draft.weights[k] = v
@@ -2359,13 +3408,18 @@ function tune() {
 
 function why(t) {
   const w = t.why
+  const whyLabels = { ...models, graph: 'Граф связей', cluster: 'Вайб-кластер' }
+  const hasFull = w && typeof w.score === 'number' && typeof w.affinity === 'number' && w.weights
   modal(
     'Why this track?',
     `<h3>${e(titleOf(t))}</h3>${
-      w
+      hasFull
         ? `<p>${w.fresh ? 'Unfamiliar' : 'Familiar'} · score <b class="mono">${w.score.toFixed(3)}</b> (before exploration: ${w.affinity.toFixed(3)}).</p>
-           <div class="flat-list">${Object.entries(w.features).map(([k, v]) => `<div class="flat-row"><span>${models[k]}</span><b class="mono">${v.toFixed(2)} × ${w.weights[k].toFixed(2)}</b></div>`).join('') || '<p>Cold start.</p>'}</div>`
-        : '<p>Selected manually.</p>'
+           <div class="flat-list">${Object.entries(w.features).map(([k, v]) => `<div class="flat-row"><span>${whyLabels[k] || e(k)}</span><b class="mono">${Number(v).toFixed(2)} × ${Number(w.weights[k] ?? 0).toFixed(2)}</b></div>`).join('') || '<p>Cold start.</p>'}</div>`
+        : w?.features && Object.keys(w.features).length
+          ? `<p>Восстановленные сигналы сессии (онлайн-обучение активно).</p>
+             <div class="flat-list">${Object.entries(w.features).map(([k, v]) => `<div class="flat-row"><span>${whyLabels[k] || e(k)}</span><b class="mono">${Number(v).toFixed(2)}</b></div>`).join('')}</div>`
+          : '<p>Selected manually.</p>'
     }<p>Origin · ${e(t.origin)}<br>AI score · ${t.reported ? '1.00 (your flag)' : t.meta?.ai != null ? t.meta.ai : 'not rated'}</p>`,
   )
 }
@@ -2439,8 +3493,17 @@ async function upload(id) {
 
 async function react(t, act) {
   const skip = ['less', 'later', 'dislike', 'report'].includes(act)
-  if (['like', 'more', 'less', 'later', 'dislike'].includes(act)) {
-    context.push([t.id, skip ? -1 : 1])
+  const steer = ['like', 'more', 'less', 'later', 'dislike'].includes(act)
+  if (steer) {
+    const weight =
+      act === 'like'
+        ? (c.likeBoost ?? 0.85)
+        : act === 'dislike'
+          ? -(c.dislikePenalty ?? 0.85)
+          : skip
+            ? -1
+            : 1
+    context.push([t.id, weight])
     context = context.slice(-10)
   }
   await feedback(t, act)
@@ -2448,14 +3511,18 @@ async function react(t, act) {
     queue = queue.filter((x) => x.id !== t.id)
     cycle.push(t.id)
   }
-  if (waveMode) await refill()
   if (skip && t.id === current?.id) advance(false)
+  if (waveMode) {
+    if (steer) await rebalanceQueue()
+    else await refill()
+  }
   toast(actions[act])
-  if (page === 'listen') renderListen()
+  if (page === 'listen') syncListenQueueAndVibe()
 }
 
 async function refresh() {
   state = await api('state')
+  if (Array.isArray(state.vibes) && state.vibes.length) vibesList = state.vibes
   if (state.pending) sourceTools.watch()
   renderSidebar()
 }
@@ -2896,8 +3963,96 @@ async function doAction(a, id, anchorEl = null) {
     case 'fromalbum':
     case 'fromtrack':
     case 'fromlist':
+    case 'fromvibe':
       popover.close()
       return setSource(a.slice(4), id)
+    case 'launchVibe':
+      popover.close()
+      sheet.close()
+      customPresetVector = null
+      customPresetLabel = ''
+      c.source = 'vibe'
+      c.seed = String(id)
+      await save()
+      return launch()
+    case 'launchPreset':
+      popover.close()
+      sheet.close()
+      customPresetVector = null
+      customPresetLabel = ''
+      c.source = 'preset'
+      c.seed = String(id)
+      await save()
+      return launch()
+    case 'gdriveSync': {
+      toast('Синхронизация с Google Drive…')
+      const r = await api('gdrive/sync', {})
+      state = await api('state')
+      if (page === 'settings') await renderSettings()
+      return toast(
+        `Манифест: ${r.manifest?.pending ?? 0} треков · Фич импортировано: ${r.features?.imported ?? 0}`,
+      )
+    }
+    case 'gdrivePrefetch': {
+      toast('Докачиваем треки в пул…')
+      const r = await api('gdrive/prefetch', { limit: 10 })
+      state = await api('state')
+      if (page === 'settings') await renderSettings()
+      return toast(`Скачано: ${r.downloaded ?? 0} из ${r.attempted ?? 0} · В архив: ${r.archived ?? 0}`)
+    }
+    case 'resetVibe':
+      context = []
+      liveVibe = null
+      if (waveMode) await rebalanceQueue({ resetOffset: true })
+      syncListenQueueAndVibe()
+      if (page === 'flow') renderFlowPage()
+      return toast('Вайб сессии сброшен')
+    case 'rebuildVibes':
+      toast('Пересобираем вайбы…')
+      await ensureVibes(true)
+      editingVibeId = null
+      toast('Вайбы обновлены · ' + vibesList.length)
+      if (sheet.open && $('#vibeModalList')) renderVibePickerModal()
+      else if (page === 'flow') renderFlowPage()
+      else if (page === 'listen') renderListen()
+      return
+    case 'startRenameVibe':
+      editingVibeId = Number(id)
+      if (sheet.open && $('#vibeModalList')) renderVibePickerModal()
+      else if (page === 'flow') renderFlowPage()
+      return
+    case 'cancelRenameVibe':
+      editingVibeId = null
+      if (sheet.open && $('#vibeModalList')) renderVibePickerModal()
+      else if (page === 'flow') renderFlowPage()
+      return
+    case 'rebuildMap':
+      toast('Пересобираем карту и вайбы…')
+      await ensureVibes(true)
+      return renderMapPage()
+    case 'mapResetView':
+      window.__museMapReset?.()
+      return
+    case 'mapClearSel':
+      window.__museMapClearSel?.()
+      return
+    case 'mapPlay':
+      return mapPlayTrack(Number(id))
+    case 'mapFlowTrack':
+      c.source = 'track'
+      c.seed = String(id)
+      await save()
+      return launch()
+    case 'replaceVersion':
+      popover.close()
+      return openReplaceVersionModal(t)
+    case 'runEnrich': {
+      toast('Запускаем обогащение…')
+      const r = await api('enrich/run', { limit: 20 })
+      state = await api('state')
+      if (page === 'settings') await renderSettings()
+      return toast(`Обогащение завершено · библиотечных: ${r.status?.library ?? state.stats.total}`)
+    }
     case 'tune':
       popover.close()
       draft = structuredClone(c)

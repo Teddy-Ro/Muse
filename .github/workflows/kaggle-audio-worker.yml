@@ -1,0 +1,82 @@
+name: Muse Kaggle GPU Audio Worker
+
+on:
+  schedule:
+    # Run every 3 days at 03:00 UTC (stays well within Kaggle's 30 free GPU-hrs/week)
+    - cron: "0 3 */3 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate bundle and metadata without pushing to Kaggle"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  push-kaggle-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kaggle CLI
+        run: python -m pip install --no-cache-dir --upgrade kaggle
+
+      - name: Configure Kaggle credentials and kernel slug
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          username = os.environ.get("KAGGLE_USERNAME", "").strip()
+          key = os.environ.get("KAGGLE_KEY", "").strip()
+          if not username or not key:
+              raise SystemExit("Missing KAGGLE_USERNAME or KAGGLE_KEY GitHub Secrets")
+
+          kaggle_dir = Path.home() / ".kaggle"
+          kaggle_dir.mkdir(parents=True, exist_ok=True)
+          cred_path = kaggle_dir / "kaggle.json"
+          cred_path.write_text(json.dumps({"username": username, "key": key}), encoding="utf-8")
+          cred_path.chmod(0o600)
+
+          meta_path = Path("kaggle_worker/kernel-metadata.json")
+          meta = json.loads(meta_path.read_text(encoding="utf-8"))
+          if str(meta.get("id", "")).startswith("YOUR_KAGGLE_USERNAME/"):
+              slug = meta["id"].split("/", 1)[1]
+              meta["id"] = f"{username}/{slug}"
+              meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print("Configured Kaggle kernel:", meta["id"])
+          PY
+
+      - name: Embed worker/audio_worker.py into kaggle_worker/run_muse_gpu.py
+        run: |
+          python kaggle_worker/run_muse_gpu.py --bundle worker/audio_worker.py
+          python -m py_compile worker/audio_worker.py kaggle_worker/run_muse_gpu.py
+          python - <<'PY'
+          import importlib.util, tempfile
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("run_muse_gpu", "kaggle_worker/run_muse_gpu.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          assert mod.EMBEDDED_WORKER_GZ_B64, "EMBEDDED_WORKER_GZ_B64 must be populated"
+          with tempfile.TemporaryDirectory() as d:
+              out = mod.locate_worker_script(temp_dir=Path(d), search_candidates=[])
+              assert out.read_bytes() == Path("worker/audio_worker.py").read_bytes()
+          print("Verified embedded audio_worker.py bundle inside run_muse_gpu.py")
+          PY
+
+      - name: Push and trigger Kaggle GPU kernel
+        if: ${{ !inputs.dry_run }}
+        run: kaggle kernels push -p kaggle_worker

@@ -1,5 +1,6 @@
 import hmac
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -8,6 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from flask import (
     Flask,
@@ -33,6 +35,176 @@ from muse.providers import Catalogue, configured
 from muse.routes import source_routes
 from muse.stream import streams
 
+try:
+    from engine import update_bandit
+except ImportError:
+
+    def update_bandit(db, features, reward, *, now=None):
+        return {}
+
+
+try:
+    from muse.enricher import (
+        ENRICH_SCHEMA,
+        enrich_once,
+        enrich_status,
+        ensure_schema,
+        process_enrichment,
+    )
+except ImportError:
+    ENRICH_SCHEMA = ""
+
+    def ensure_schema(con):
+        cols = {row[1] for row in con.execute("pragma table_info(tracks)")}
+        if "candidate" not in cols:
+            con.execute("alter table tracks add column candidate integer default 0")
+
+    def enrich_status(con):
+        total = con.execute("select count(*) from tracks").fetchone()[0]
+        cands = con.execute("select count(*) from tracks where coalesce(candidate, 0)=1").fetchone()[0]
+        return {
+            "total": total,
+            "library": total - cands,
+            "candidates": cands,
+            "with_mbid": 0,
+            "with_tags": 0,
+            "with_links": 0,
+            "with_embeddings": 0,
+            "pending_mbid": total - cands,
+            "pending_meta": 0,
+            "pending_links": 0,
+        }
+
+    def enrich_once(con, *, limit=20, permissions=None):
+        return {"processed": 0}
+
+    def process_enrichment(app_context, get_db):
+        return None
+
+
+try:
+    from muse.recsys_v2 import (
+        BANDIT_SIGNALS,
+        build_vibes,
+        get_clap_presets,
+        get_map_points,
+        get_vibes,
+        ingest_feature_record,
+        rebalance_queue,
+        rename_vibe,
+        session_vibe_summary,
+    )
+except ImportError:
+    try:
+        from muse.recsys_v2 import (
+            BANDIT_SIGNALS,
+            build_vibes,
+            get_map_points,
+            get_vibes,
+            rebalance_queue,
+            rename_vibe,
+            session_vibe_summary,
+        )
+    except ImportError:
+        BANDIT_SIGNALS = tuple(WEIGHTS) + ("graph", "cluster")
+
+        def build_vibes(con, *, force=False):
+            return []
+
+        def get_vibes(con):
+            return []
+
+        def rename_vibe(con, cluster_id, name):
+            return None
+
+        def get_map_points(con):
+            return {"points": [], "clusters": []}
+
+        def session_vibe_summary(con, context):
+            return {"active": False, "strength": 0.0, "boost": [], "avoid": [], "label": ""}
+
+        def rebalance_queue(
+            con, c, playable, excluded, tail, context, current_queue, learned, *, offset=0, now=None, **kwargs
+        ):
+            locked = [int(i) for i in current_queue[: max(0, int(offset))]]
+            rows, stats = rank(con, c, playable, set(excluded) | set(locked), tail, context, 30, learned, now=now)
+            vibe = session_vibe_summary(con, context)
+            return rows, stats, vibe
+
+    def ingest_feature_record(con, data):
+        if data.get("type") == "clap_presets":
+            con.execute(
+                "insert or replace into settings values(?,?)",
+                ("clap_presets", json.dumps({"model": data.get("model", "clap"), "presets": data.get("presets", [])})),
+            )
+            return None, "clap_presets"
+        tid = upsert(con, data, "features")
+        return tid, "track"
+
+    def get_clap_presets(con):
+        return []
+
+
+try:
+    from muse.gdrive import (
+        GDriveStorage,
+        export_pending_manifest,
+        gdrive_status,
+        prefetch_batch,
+        process_gdrive,
+        sync_features_from_gdrive,
+    )
+except ImportError:
+
+    class GDriveStorage:
+        def __init__(self, remote=None, rclone_bin="rclone", config_path=None):
+            self.remote = remote or ""
+
+        @classmethod
+        def from_env(cls):
+            return cls(os.getenv("GDRIVE_REMOTE", ""))
+
+        def is_configured(self):
+            return False
+
+    def gdrive_status(con, storage=None):
+        archived = con.execute("select count(*) from tracks where path like 'gdrive/%'").fetchone()[0]
+        cached = con.execute("select count(*) from tracks where path like 'cache/%'").fetchone()[0]
+        return {
+            "configured": False,
+            "remote": (storage.remote if storage else ""),
+            "rclone_available": False,
+            "archived_tracks": archived,
+            "local_cache_tracks": cached,
+            "pending_audio_features": 0,
+            "daily_prefetched": 0,
+            "daily_limit": int(os.getenv("PREFETCH_DAILY_LIMIT", "500")),
+            "target_pool": int(os.getenv("PREFETCH_TARGET_POOL", "5000")),
+            "last_sync": 0,
+        }
+
+    def export_pending_manifest(con, root, storage=None):
+        return {"pending": 0, "uploaded": False, "path": str(root / "pending_audio.json")}
+
+    def sync_features_from_gdrive(con, root, storage):
+        return {"imported": 0, "presets": False, "skipped": True}
+
+    def prefetch_batch(con, root, jobs_factory, storage=None, *, limit=20):
+        return {
+            "attempted": 0,
+            "downloaded": 0,
+            "archived": 0,
+            "daily_used": 0,
+            "daily_limit": int(os.getenv("PREFETCH_DAILY_LIMIT", "500")),
+            "remaining_pool": 0,
+        }
+
+    def process_gdrive(app_context, get_db, root, jobs_factory):
+        return None
+
+
+SIGNAL_KEYS = frozenset(WEIGHTS) | frozenset(BANDIT_SIGNALS)
+
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("WAVE_DATA", ROOT / "data")).resolve()
 CLOUD = os.getenv("WAVE_LIBRARY")
@@ -55,8 +227,10 @@ rank_lock = threading.Lock()
 def initialize():
     for folder in (DATA, DATA / "files", DATA / "cache", DATA / "covers"):
         folder.mkdir(exist_ok=True, parents=True)
-    with closing(sqlite3.connect(DATA / "wave.db")) as db:
-        db.executescript(SCHEMA + JOB_SCHEMA)
+    with closing(sqlite3.connect(DATA / "wave.db")) as con:
+        con.executescript(SCHEMA + JOB_SCHEMA)
+        with con:
+            ensure_schema(con)
 
 
 def db():
@@ -102,6 +276,8 @@ def public(t):
         storage = "cache"
     elif path.startswith("cloud/"):
         storage = "cloud"
+    elif path.startswith("gdrive/"):
+        storage = "gdrive"
     elif t["stream"] and allowed_stream():
         storage = "stream"
     else:
@@ -126,6 +302,7 @@ def public(t):
         storage=storage,
         playable=storage != "none",
         cloud=path.startswith("cloud/"),
+        candidate=bool(t["candidate"]) if "candidate" in t.keys() else False,
         cover=f"/api/cover/{t['id']}" if cover_path(DATA, t["id"]) else None,
     )
 
@@ -259,12 +436,53 @@ def _ordered_lists(con):
     return result
 
 
+def _vibes_summary(con):
+    has_clusters = con.execute(
+        "select 1 from sqlite_master where type='table' and name='clusters'"
+    ).fetchone()
+    if not has_clusters:
+        return []
+    has_emb = con.execute(
+        "select 1 from sqlite_master where type='table' and name='embeddings'"
+    ).fetchone()
+    if has_emb:
+        rows = con.execute(
+            """select c.id, c.name, c.user_named, c.tags,
+                      (select count(*) from embeddings e
+                       join tracks t on t.id = e.tid
+                       where e.cluster_id = c.id and coalesce(t.candidate, 0) = 0) as count
+               from clusters c
+               order by count desc, c.id asc"""
+        ).fetchall()
+    else:
+        rows = con.execute(
+            "select id, name, user_named, tags, 0 as count from clusters order by id asc"
+        ).fetchall()
+    out = []
+    for r in rows:
+        try:
+            tags = json.loads(r["tags"] or "[]")
+        except ValueError:
+            tags = []
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "user_named": bool(r["user_named"]),
+                "count": int(r["count"] or 0),
+                "tags": tags[:5] if isinstance(tags, list) else [],
+            }
+        )
+    return out
+
+
 @app.get("/api/state")
 def state():
     con = db()
     stats = con.execute(
         """select count(*) total, count(case when path!='' or (stream!='' and ?) then 1 end) playable,
-        coalesce(sum(liked),0) likes, coalesce(sum(plays),0) plays from tracks""",
+        coalesce(sum(liked),0) likes, coalesce(sum(plays),0) plays
+        from tracks where coalesce(candidate, 0)=0""",
         (allowed_stream(),),
     ).fetchone()
     return jsonify(
@@ -287,6 +505,11 @@ def state():
         cache=LIMIT // 1024**2,
         prefetch=get("prefetch", DEFAULT_PREFETCH),
         maxPrefetch=MAX_PREFETCH,
+        vibes=_vibes_summary(con),
+        enrich=enrich_status(con),
+        gdrive=gdrive_status(con, GDriveStorage.from_env()),
+        clapPresets=get_clap_presets(con),
+        localVibeUrl=bool(os.getenv("LOCAL_VIBE_URL")),
     )
 
 
@@ -306,7 +529,7 @@ def settings():
                 "permissions",
                 {
                     k: bool(d["permissions"].get(k))
-                    for k in ("listenbrainz", "jamendo", "automatic", *catalogue.providers)
+                    for k in ("listenbrainz", "jamendo", "automatic", "enrichment", "prefetch_pool", *catalogue.providers)
                 },
             )
         if "preset" in d:
@@ -328,13 +551,17 @@ def resume():
     if not saved:
         return jsonify(rows=[])
     blocked = {k for k, v in db().execute("select * from artists") if v == "block"}
+    saved_features = saved.get("features") if isinstance(saved.get("features"), dict) else {}
     rows = []
     for i in [saved["id"], *saved["queue"]]:
-        t = track(i)
-        if t["disliked"] or t["reported"] or norm(t["artist"]) in blocked:
+        t = db().execute("select * from tracks where id=?", (i,)).fetchone()
+        if not t or t["disliked"] or t["reported"] or norm(t["artist"]) in blocked:
             continue
         item = public(t)
         if item["playable"]:
+            feats = saved_features.get(str(i))
+            if isinstance(feats, dict) and feats:
+                item["why"] = {"features": feats}
             rows.append(item)
     return jsonify(
         rows=rows,
@@ -376,7 +603,7 @@ def artists():
     a = request.args
     con = db()
     q = norm(a.get("q", ""))
-    cond = ["trim(artist) != ''"]
+    cond = ["trim(artist) != ''", "coalesce(candidate, 0) = 0"]
     params = []
     if q:
         cond.append("instr(substr(key, 1, instr(key, char(10)) - 1), ?) > 0")
@@ -413,7 +640,7 @@ def albums():
     con = db()
     q = norm(a.get("q", ""))
     album_expr = "trim(coalesce(json_extract(meta, '$.album'), ''))"
-    cond = [f"{album_expr} != ''"]
+    cond = [f"{album_expr} != ''", "coalesce(candidate, 0) = 0"]
     params = []
     if q:
         con.create_function("w_norm", 1, lambda s: norm(s or ""))
@@ -468,6 +695,10 @@ def tracks():
         cond.append("trim(coalesce(json_extract(meta,'$.album'),''))=?")
         params.append(a["album"].strip())
     kind = a.get("kind")
+    if kind == "candidates":
+        cond.append("coalesce(candidate, 0)=1")
+    else:
+        cond.append("coalesce(candidate, 0)=0")
     if kind in ("liked", "recent", "audio", "missing", "rejected", "reports"):
         cond.append(
             dict(
@@ -523,6 +754,8 @@ def edit_list():
                     else "insert or ignore into items values(?,?)"
                 )
                 db().execute(sql, (pid, d["id"]))
+                if not d.get("remove"):
+                    db().execute("update tracks set candidate=0 where id=?", (d["id"],))
             _touch_list(pid)
     return jsonify(pid=pid)
 
@@ -565,6 +798,7 @@ def import_features():
     """An enrichment file is not a playlist and must not change familiarity or preferences."""
     stream = request.files["file"].stream
     count = 0
+    presets = False
     with db():
         lines = iter(lambda: stream.readline(256 * 1024 + 1), b"")
         for n, line in enumerate(lines, 1):
@@ -574,14 +808,19 @@ def import_features():
                 continue
             try:
                 data = json.loads(line)
-                if not isinstance(data, dict) or not upsert(db(), data, "features"):
+                if not isinstance(data, dict):
+                    raise ValueError()
+                tid, kind = ingest_feature_record(db(), data)
+                if kind == "clap_presets":
+                    presets = True
+                elif not tid:
                     raise ValueError()
             except (ValueError, TypeError, AttributeError, OverflowError) as err:
                 raise ValueError(f"Проверь строку {n} файла признаков. Изменения отменены.") from err
             count += 1
         if not count:
             raise ValueError("Файл признаков пуст")
-    return jsonify(count=count)
+    return jsonify(count=count, presets=presets)
 
 
 @app.get("/api/cover/<int:i>")
@@ -621,7 +860,11 @@ def upload():
 
 
 def library_cache():
-    return LibraryCache(db(), DATA, CLOUD, LIMIT)
+    storage = GDriveStorage.from_env()
+    try:
+        return LibraryCache(db(), DATA, CLOUD, LIMIT, gdrive=storage)
+    except TypeError:
+        return LibraryCache(db(), DATA, CLOUD, LIMIT)
 
 
 @app.post("/api/prefetch")
@@ -633,7 +876,7 @@ def prefetch():
     # One request per file. Earlier queue entries take priority in a small cache.
     t = track(int(queue[-1]))
     protect = [d["current"], *queue[:-1]]
-    if CLOUD and t["path"].startswith("cloud/"):
+    if (CLOUD and t["path"].startswith("cloud/")) or t["path"].startswith("gdrive/"):
         try:
             file = library_cache().resolve(t, protect=protect)
         except OSError:
@@ -709,6 +952,16 @@ def suggest_seeds():
         where = "t.last>0"
     if source == "liked":
         where = "t.liked=1"
+    if source == "vibe" and str(cfg["seed"]).isdecimal():
+        has_emb = con.execute(
+            "select 1 from sqlite_master where type='table' and name='embeddings'"
+        ).fetchone()
+        if has_emb:
+            where = "exists(select 1 from embeddings e where e.tid=t.id and e.cluster_id=?)"
+            args = [int(cfg["seed"])]
+    if source == "preset":
+        where = "coalesce(t.candidate, 0)=0"
+        args = []
     order = "last desc" if source == "recent" else "liked desc, last desc, random()"
     rows = con.execute(
         f"select id,artist,title from tracks t where {where} and not disliked and not reported order by {order} limit 40",
@@ -756,14 +1009,8 @@ def discover():
     raise ValueError("Источник не подключён")
 
 
-@app.post("/api/wave")
-def wave():
-    d = json_body()
-    c = config(d["cfg"])
-    con = db()
-    audio = d.get("audio", True)
-    on_demand = bool(d.get("onDemand")) and jobs().can_download()
-    exclude = {int(i) for i in d.get("exclude", [])[:2000]}
+def _wave_exclude(con, audio, on_demand, raw_exclude):
+    exclude = {int(i) for i in raw_exclude[:2000]}
     if audio and not on_demand and not get("permissions", {}).get("jamendo"):
         exclude.update(x[0] for x in con.execute("select id from tracks where path='' and stream!=''"))
     if audio and on_demand:
@@ -776,20 +1023,235 @@ def wave():
                 (now - 86400, now - 3600),
             )
         )
+    return exclude
+
+
+def _parse_preset_vector(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not (1 <= len(raw) <= 2048):
+        raise ValueError("Проверь вектор настроения")
+    vec = [float(x) for x in raw]
+    if not all(math.isfinite(x) for x in vec):
+        raise ValueError("Проверь вектор настроения")
+    return vec
+
+
+@app.post("/api/wave")
+def wave():
+    d = json_body()
+    c = config(d["cfg"])
+    con = db()
+    audio = d.get("audio", True)
+    on_demand = bool(d.get("onDemand")) and jobs().can_download()
+    exclude = _wave_exclude(con, audio, on_demand, d.get("exclude", []))
+    ctx = [(int(i), float(v)) for i, v in d.get("context", [])[-10:]]
+    preset_vec = _parse_preset_vector(d.get("presetVector"))
     with rank_lock, con:
         # The compact catalogue scan and streamed candidate scan need a consistent snapshot.
         con.execute("begin")
-        rows, stats = rank(
-            con,
-            c,
-            audio and not on_demand,
-            exclude,
-            d.get("tail", [])[-100:],
-            [(int(i), float(v)) for i, v in d.get("context", [])[-10:]],
-            30,
-            get("weights", WEIGHTS),
-        )
-    return jsonify(rows=[dict(public(track(row["id"])), why=row) for row in rows], stats=stats)
+        rank_kwargs = {"preset_vector": preset_vec} if preset_vec is not None else {}
+        try:
+            rows, stats = rank(
+                con,
+                c,
+                audio and not on_demand,
+                exclude,
+                d.get("tail", [])[-100:],
+                ctx,
+                30,
+                get("weights", WEIGHTS),
+                **rank_kwargs,
+            )
+        except TypeError:
+            rows, stats = rank(
+                con,
+                c,
+                audio and not on_demand,
+                exclude,
+                d.get("tail", [])[-100:],
+                ctx,
+                30,
+                get("weights", WEIGHTS),
+            )
+        vibe = session_vibe_summary(con, ctx)
+    return jsonify(rows=[dict(public(track(row["id"])), why=row) for row in rows], stats=stats, vibe=vibe)
+
+
+@app.post("/api/wave/rebalance")
+def wave_rebalance():
+    d = json_body()
+    c = config(d.get("cfg", get("cfg", DEFAULT)))
+    con = db()
+    audio = d.get("audio", True)
+    on_demand = bool(d.get("onDemand")) and jobs().can_download()
+    exclude = _wave_exclude(con, audio, on_demand, d.get("exclude", []))
+    tail = d.get("tail", [])[-100:]
+    ctx = [(int(i), float(v)) for i, v in d.get("context", [])[-10:]]
+    current_queue = [int(x) for x in d.get("queue", [])[:100]]
+    offset = max(0, min(10, int(d.get("offset", c.get("rebalanceOffset", 0)))))
+    preset_vec = _parse_preset_vector(d.get("presetVector"))
+    with rank_lock, con:
+        con.execute("begin")
+        reb_kwargs = {"offset": offset}
+        if preset_vec is not None:
+            reb_kwargs["preset_vector"] = preset_vec
+        try:
+            rows, stats, vibe = rebalance_queue(
+                con,
+                c,
+                audio and not on_demand,
+                exclude,
+                tail,
+                ctx,
+                current_queue,
+                get("weights", WEIGHTS),
+                **reb_kwargs,
+            )
+        except TypeError:
+            rows, stats, vibe = rebalance_queue(
+                con,
+                c,
+                audio and not on_demand,
+                exclude,
+                tail,
+                ctx,
+                current_queue,
+                get("weights", WEIGHTS),
+                offset=offset,
+            )
+    return jsonify(
+        rows=[dict(public(track(row["id"])), why=row) for row in rows],
+        stats=stats,
+        vibe=vibe,
+    )
+
+
+@app.get("/api/vibes")
+def vibes_list():
+    con = db()
+    with con:
+        vibes = get_vibes(con)
+    return jsonify(vibes=vibes)
+
+
+@app.post("/api/vibes/rebuild")
+def vibes_rebuild():
+    con = db()
+    with con:
+        vibes = build_vibes(con, force=True)
+    return jsonify(vibes=vibes)
+
+
+@app.post("/api/vibes/<int:cid>")
+def vibe_rename(cid):
+    d = json_body()
+    name = str(d.get("name") or "").strip()[:80]
+    if not name:
+        raise ValueError("Введи название вайба")
+    con = db()
+    with con:
+        vibe = rename_vibe(con, cid, name)
+    if not vibe:
+        abort(404)
+    return jsonify(vibe=vibe, vibes=get_vibes(con))
+
+
+@app.get("/api/map")
+def song_map():
+    con = db()
+    data = get_map_points(con)
+    if not data.get("points"):
+        has_tracks = con.execute("select 1 from tracks where coalesce(candidate, 0)=0 limit 1").fetchone()
+        if has_tracks:
+            with con:
+                build_vibes(con, force=False)
+            data = get_map_points(con)
+    return jsonify(data)
+
+
+@app.get("/api/enrich/status")
+def enrichment_status():
+    return jsonify(enrich_status(db()))
+
+
+@app.post("/api/enrich/run")
+def enrichment_run():
+    d = request.get_json(silent=True) or {}
+    if not isinstance(d, dict):
+        raise ValueError("Нужен JSON")
+    limit = max(1, min(100, int(d.get("limit", 20))))
+    con = db()
+    result = enrich_once(con, limit=limit, permissions=get("permissions", {}))
+    return jsonify(result=result, status=enrich_status(con))
+
+
+@app.get("/api/gdrive/status")
+def gdrive_status_endpoint():
+    return jsonify(gdrive_status(db(), GDriveStorage.from_env()))
+
+
+@app.post("/api/gdrive/sync")
+def gdrive_sync_endpoint():
+    storage = GDriveStorage.from_env()
+    con = db()
+    manifest = export_pending_manifest(con, DATA, storage)
+    features = (
+        sync_features_from_gdrive(con, DATA, storage)
+        if storage and storage.is_configured()
+        else {"imported": 0, "presets": False, "skipped": True}
+    )
+    return jsonify(manifest=manifest, features=features, status=gdrive_status(con, storage))
+
+
+@app.post("/api/gdrive/prefetch")
+def gdrive_prefetch_endpoint():
+    d = request.get_json(silent=True) or {}
+    if not isinstance(d, dict):
+        raise ValueError("Нужен JSON")
+    limit = max(1, min(50, int(d.get("limit", 10))))
+    storage = GDriveStorage.from_env()
+    con = db()
+    stats = prefetch_batch(con, DATA, jobs, storage, limit=limit)
+    return jsonify(**stats, status=gdrive_status(con, storage))
+
+
+@app.get("/api/presets/clap")
+def clap_presets_endpoint():
+    return jsonify(
+        presets=get_clap_presets(db()),
+        localVibeUrl=bool(os.getenv("LOCAL_VIBE_URL")),
+    )
+
+
+@app.post("/api/presets/encode")
+def encode_preset_prompt():
+    base = (os.getenv("LOCAL_VIBE_URL") or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("Локальный энкодер настроений (LOCAL_VIBE_URL) не настроен")
+    scheme = urlsplit(base).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("Некорректный адрес LOCAL_VIBE_URL")
+    text = str(json_body().get("text") or "").strip()[:300]
+    if not text:
+        raise ValueError("Опиши настроение текстом")
+    req = Request(
+        f"{base}/encode",
+        data=json.dumps({"text": text}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "Muse/2.0"},
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read(512 * 1024))
+    except (OSError, ValueError) as err:
+        raise ValueError("Энкодер настроений не отвечает") from err
+    if not isinstance(payload, dict):
+        raise ValueError("Некорректный ответ энкодера")
+    vec = _parse_preset_vector(payload.get("vector"))
+    if not vec:
+        raise ValueError("Энкодер вернул пустой вектор")
+    return jsonify(vector=vec, model=str(payload.get("model") or "clap")[:120])
 
 
 REWARDS = {
@@ -831,7 +1293,7 @@ def event():
         db().execute("begin immediate")
         track(i)
         updates = dict(
-            like="liked=1,disliked=0,skipped=0",
+            like="liked=1,disliked=0,skipped=0,candidate=0",
             unlike="liked=0",
             dislike="disliked=1,liked=0",
             restore="disliked=0,skipped=0",
@@ -857,6 +1319,29 @@ def event():
                 ),
             )
         if act == "progress" and d.get("position", 0) > 0:
+            q_ids = [int(x) for x in d.get("queue", [])[:30]]
+            allowed_ids = {str(i), *(str(x) for x in q_ids)}
+            saved_feats = {}
+            prev_resume = get("resume", None)
+            if isinstance(prev_resume, dict) and isinstance(prev_resume.get("features"), dict):
+                for k_tid, raw_f in prev_resume["features"].items():
+                    sk = str(k_tid)
+                    if sk in allowed_ids and isinstance(raw_f, dict):
+                        clean_f = {fk: round(clamp(fv), 4) for fk, fv in raw_f.items() if fk in SIGNAL_KEYS}
+                        if clean_f:
+                            saved_feats[sk] = clean_f
+            raw_qf = d.get("queueFeatures")
+            if isinstance(raw_qf, dict):
+                for k_tid, raw_f in raw_qf.items():
+                    sk = str(k_tid)
+                    if sk in allowed_ids and isinstance(raw_f, dict):
+                        clean_f = {fk: round(clamp(fv), 4) for fk, fv in raw_f.items() if fk in SIGNAL_KEYS}
+                        if clean_f:
+                            saved_feats[sk] = clean_f
+            if isinstance(d.get("features"), dict):
+                clean_cur = {fk: round(clamp(fv), 4) for fk, fv in d["features"].items() if fk in SIGNAL_KEYS}
+                if clean_cur:
+                    saved_feats[str(i)] = clean_cur
             put(
                 "resume",
                 {
@@ -867,8 +1352,9 @@ def event():
                         if 0 <= start <= end <= 604800
                     ],
                     "position": round(float(d["position"]), 2),
-                    "queue": [int(x) for x in d.get("queue", [])[:30]],
+                    "queue": q_ids,
                     "wave": bool(d.get("wave")),
+                    "features": saved_feats,
                 },
             )
         elif (
@@ -877,11 +1363,14 @@ def event():
         ):
             put("resume", None)
         c = config(get("cfg", DEFAULT))
-        f = {k: clamp(v) for k, v in d.get("features", {}).items() if k in WEIGHTS}
+        f = {k: clamp(v) for k, v in d.get("features", {}).items() if k in SIGNAL_KEYS}
+        f_weights = {k: v for k, v in f.items() if k in WEIGHTS}
         if act in ("finish", "skip", "repeat") and int(d.get("seeks", 0)) > 0:
             reward = 0.5 + (reward - 0.5) * 0.5
         if reward is not None and c["auto"] and c["feedback"] and f:
-            version(learn(get("weights", WEIGHTS), f, reward), act)
+            if f_weights:
+                version(learn(get("weights", WEIGHTS), f_weights, reward), act)
+            update_bandit(db(), f, reward)
         raw_src = d.get("source")
         clean_src = None
         if isinstance(raw_src, dict):
@@ -1059,6 +1548,8 @@ if __name__ == "__main__":
     if host != "127.0.0.1" and not PASSWORD:
         raise SystemExit("Set WAVE_PASSWORD before exposing Wave")
     threading.Thread(target=process_jobs, args=(app.app_context, jobs), daemon=True).start()
+    threading.Thread(target=process_enrichment, args=(app.app_context, db), daemon=True).start()
+    threading.Thread(target=process_gdrive, args=(app.app_context, db, DATA, jobs), daemon=True).start()
     serve(
         app,
         host=host,

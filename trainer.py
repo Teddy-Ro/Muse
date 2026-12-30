@@ -102,7 +102,7 @@ def analyze(manifest, records):
     labelled = np.isin(labels, ["0", "1"])
     model = None
     if min(sum(labels == "0"), sum(labels == "1")) >= 10:
-        model = LogisticRegression(alpha=1 / 0.15, class_weight="balanced").fit(
+        model = LogisticRegression(C=1 / 0.15, class_weight="balanced").fit(
             scaled[labelled], labels[labelled]
         )
     for i, (key, _, label) in enumerate(dataset):

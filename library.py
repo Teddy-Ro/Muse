@@ -3,6 +3,7 @@ import io
 import json
 import math
 import re
+from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -148,6 +149,86 @@ def audio_info(file, name):
         raise ValueError("Не удалось разобрать аудиофайл") from err
 
 
+_FEAT_PAREN_RE = re.compile(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\b[^\)\]]*[\)\]]", re.I)
+_FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\b.*$", re.I)
+_TITLE_NOISE_PAREN_RE = re.compile(
+    r"\s*[\(\[]\s*(?:\d{4}\s+)?(?:re-?master(?:ed)?(?:\s+\d{4})?"
+    r"|official\s+(?:music\s+)?(?:video|audio|lyric(?:s)?|visualizer)"
+    r"|explicit|clean|bonus\s+track|deluxe(?:\s+edition)?|album\s+version|single\s+version)\s*[\)\]]",
+    re.I,
+)
+_REMASTER_DASH_RE = re.compile(r"\s*[-–—]\s*(?:\d{4}\s+)?re-?master(?:ed)?(?:\s+\d{4})?\s*$", re.I)
+_TOPIC_RE = re.compile(r"\s*-\s*topic\s*$", re.I)
+_ARTIST_SPLIT_RE = re.compile(r"\s*(?:,|&|;|/|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*", re.I)
+
+
+def clean_artist(artist):
+    raw = str(artist or "").strip()
+    if not raw:
+        return ""
+    cleaned = _TOPIC_RE.sub("", raw)
+    cleaned = _FEAT_PAREN_RE.sub("", cleaned)
+    cleaned = _FEAT_TAIL_RE.sub("", cleaned)
+    cleaned = cleaned.strip(" -–—")
+    return cleaned or raw
+
+
+def clean_title(title):
+    raw = str(title or "").strip()
+    if not raw:
+        return ""
+    cleaned = raw
+    for _ in range(3):
+        prev = cleaned
+        cleaned = _FEAT_PAREN_RE.sub("", cleaned)
+        cleaned = _TITLE_NOISE_PAREN_RE.sub("", cleaned)
+        cleaned = _REMASTER_DASH_RE.sub("", cleaned)
+        cleaned = _FEAT_TAIL_RE.sub("", cleaned)
+        cleaned = cleaned.strip()
+        if cleaned == prev:
+            break
+    return cleaned or raw
+
+
+def _artist_similarity(wanted, candidate):
+    wa, ca = norm(clean_artist(wanted)), norm(clean_artist(candidate))
+    if not wa or not ca:
+        return 0.0
+    if wa == ca:
+        return 1.0
+    w_parts = [norm(p) for p in _ARTIST_SPLIT_RE.split(wanted) if p.strip()]
+    c_parts = [norm(p) for p in _ARTIST_SPLIT_RE.split(candidate) if p.strip()]
+    if w_parts and c_parts and w_parts[0] == c_parts[0]:
+        return 0.92
+    return SequenceMatcher(None, wa, ca).ratio()
+
+
+def _match_recording(hits, artist, title):
+    raw_a, raw_t = norm(artist), norm(title)
+    clean_a, clean_t = norm(clean_artist(artist)), norm(clean_title(title))
+    valid = [x for x in (hits or []) if isinstance(x, dict) and x.get("recording_mbid")]
+    for x in valid:
+        xa = x.get("artist_credit_name") or ""
+        xt = x.get("recording_name") or ""
+        if norm(xa) == raw_a and norm(xt) == raw_t:
+            return x
+    for x in valid:
+        xa = x.get("artist_credit_name") or ""
+        xt = x.get("recording_name") or ""
+        if norm(clean_artist(xa)) == clean_a and norm(clean_title(xt)) == clean_t:
+            return x
+    best, best_score = None, 0.0
+    for x in valid:
+        xa = x.get("artist_credit_name") or ""
+        xt = x.get("recording_name") or ""
+        a_sim = _artist_similarity(artist, xa)
+        t_sim = SequenceMatcher(None, clean_t, norm(clean_title(xt))).ratio()
+        score = 0.45 * a_sim + 0.55 * t_sim
+        if a_sim >= 0.72 and t_sim >= 0.78 and score >= 0.80 and score > best_score:
+            best, best_score = x, score
+    return best
+
+
 def get_json(url, params):
     req = Request(url + "?" + urlencode(params), headers={"User-Agent": "WavePersonal/0.1"})
     with urlopen(req, timeout=8) as response:
@@ -156,15 +237,10 @@ def get_json(url, params):
 
 def related(artist, title):
     host = "https://labs.api.listenbrainz.org/"
-    hits = get_json(host + "recording-search/json", {"query": artist + " " + title})
-    match = next(
-        (
-            x
-            for x in hits
-            if norm(x["artist_credit_name"]) == norm(artist) and norm(x["recording_name"]) == norm(title)
-        ),
-        None,
-    )
+    q_artist = clean_artist(artist) or artist
+    q_title = clean_title(title) or title
+    hits = get_json(host + "recording-search/json", {"query": q_artist + " " + q_title})
+    match = _match_recording(hits, artist, title)
     if not match:
         return []
     results = {}
