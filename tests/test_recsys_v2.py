@@ -11,6 +11,7 @@ from datetime import datetime
 
 import engine
 from library import SCHEMA
+from muse.neural_seq import neural_status, score_neural_sequence, train_neural_seq
 from muse.recsys_v2 import (
     DEFAULT_CLAP_PRESETS,
     MOOD_AXES,
@@ -18,9 +19,7 @@ from muse.recsys_v2 import (
     PersonalizedPageRank,
     build_vibes,
     get_clap_presets,
-    get_map_points,
     get_vibes,
-    get_wave_map,
     ingest_feature_record,
     pack_f16,
     rebalance_queue,
@@ -222,50 +221,6 @@ class TestRecSysV2(unittest.TestCase):
         # get_vibes returns saved clusters
         fetched = get_vibes(db)
         self.assertEqual(len(fetched), len(rebuilt))
-        db.close()
-
-    def test_get_map_points_and_preserve_umap_coords(self):
-        db = _make_db(enriched=True)
-        now = time.time()
-        tids = []
-        for i in range(12):
-            tid = _add_track(
-                db,
-                f"Artist {i % 3}",
-                f"Song {i}",
-                meta={"energy": 0.1 * (i % 9), "valence": 0.5, "genre": "rock" if i < 6 else "ambient"},
-                liked=int(i == 0),
-                path="" if i == 11 else "files/ok.mp3",
-                candidate=int(i == 10),
-            )
-            tids.append(tid)
-        # Put external UMAP coordinates on track 0
-        db.execute(
-            "insert into embeddings(tid,model,dim,map_x,map_y,updated) values(?,?,?,?,?,?)",
-            (tids[0], "umap:essentia-v1", 0, 0.42, -0.77, now),
-        )
-        build_vibes(db, force=True)
-        mp = get_map_points(db)
-        self.assertIn("points", mp)
-        self.assertIn("clusters", mp)
-        self.assertEqual(len(mp["points"]), 12)
-        by_id = {p["id"]: p for p in mp["points"]}
-        # Preserved external umap: coords!
-        self.assertAlmostEqual(by_id[tids[0]]["x"], 0.42, places=3)
-        self.assertAlmostEqual(by_id[tids[0]]["y"], -0.77, places=3)
-        self.assertTrue(by_id[tids[0]]["liked"])
-        self.assertTrue(by_id[tids[10]]["candidate"])
-        self.assertFalse(by_id[tids[11]]["playable"])
-        for p in mp["points"]:
-            self.assertGreaterEqual(p["x"], -1.0)
-            self.assertLessEqual(p["x"], 1.0)
-            self.assertGreaterEqual(p["y"], -1.0)
-            self.assertLessEqual(p["y"], 1.0)
-            for key in ("id", "artist", "title", "x", "y", "cluster_id", "liked", "playable", "energy", "valence", "candidate"):
-                self.assertIn(key, p)
-        for cl in mp["clusters"]:
-            for key in ("id", "name", "count", "color_idx"):
-                self.assertIn(key, cl)
         db.close()
 
     def test_session_vibe_summary_and_rocchio_steering(self):
@@ -560,10 +515,9 @@ class TestRecSysV2(unittest.TestCase):
 
         # External UMAP coords survive build_vibes(force=True)
         build_vibes(db, force=True)
-        mp = get_map_points(db)
-        pt = next(p for p in mp["points"] if p["id"] == existing_tid)
-        self.assertAlmostEqual(pt["x"], 0.33, places=3)
-        self.assertAlmostEqual(pt["y"], -0.66, places=3)
+        saved_xy = db.execute("select map_x, map_y from embeddings where tid=?", (existing_tid,)).fetchone()
+        self.assertAlmostEqual(saved_xy[0], 0.33, places=3)
+        self.assertAlmostEqual(saved_xy[1], -0.66, places=3)
 
         # 2. Upsert brand-new track by (artist, title) with origin='features'
         new_tid, kind2 = ingest_feature_record(
@@ -801,182 +755,81 @@ class TestRecSysV2(unittest.TestCase):
         self.assertLess(rows[1]["features"]["session"], 0.40)
         db.close()
 
-    def test_get_wave_map_pinned_collision_free_modes_and_artist_limit(self):
+    def test_sequential_neural_recommender_pretrain_and_history_steering(self):
+        """Sequential neural model learns transition direction from playlists + event chains
+        and emits `neural` signal into engine.rank()."""
         db = _make_db(enriched=True)
         now = time.time()
-        old_ts = now - 90 * 86400
-        genres = ["metal", "synthwave", "post-punk", "ambient", "indie pop", "jazz"]
-        tids = []
-        # 54 tracks across 18 artists (3 tracks each) + 6 tracks for one prolific artist
-        for idx in range(54):
-            g = genres[idx % len(genres)]
-            artist = f"Artist_{idx // 3}"
-            tid = _add_track(
+        metal_ids = []
+        chill_ids = []
+        for idx in range(6):
+            tm = _add_track(db, f"MetalBand{idx % 2}", f"Riff {idx}", meta={"genre": "metal", "energy": 0.9})
+            ingest_feature_record(
                 db,
-                artist,
-                f"Song_{idx}",
-                meta={
-                    "genre": g,
-                    "energy": round(0.15 + 0.14 * (idx % 6), 2),
-                    "valence": round(0.2 + 0.12 * (idx % 5), 2),
+                {
+                    "tid": tm,
+                    "model": "clap",
+                    "vector": [0.95, 0.05 * idx, 0.0, 0.0],
+                    "mood_vec": [0.92, 0.05, 0.15, 0.05, 0.9, 0.35, 0.85],
                 },
-                liked=int(idx % 3 == 0),
-                candidate=int(idx >= 30),
             )
-            if idx % 3 == 0:
-                db.execute("update tracks set last=? where id=?", (old_ts, tid))
-            tids.append(tid)
+            metal_ids.append(tm)
 
-        # Add 6 tracks by "SameArtist" so we can test artist_limit=2 on free vs pinned
-        same_tids = []
-        for j in range(6):
-            tid = _add_track(
+            tc = _add_track(db, f"ChillBand{idx % 2}", f"Cloud {idx}", meta={"genre": "ambient", "energy": 0.2})
+            ingest_feature_record(
                 db,
-                "SameArtist",
-                f"Track_{j}",
-                meta={"genre": "metal", "energy": 0.9, "valence": 0.4},
-                liked=1,
+                {
+                    "tid": tc,
+                    "model": "clap",
+                    "vector": [0.0, 0.05 * idx, 0.95, 0.1],
+                    "mood_vec": [0.05, 0.2, 0.35, 0.92, 0.2, 0.65, 0.3],
+                },
             )
-            db.execute("update tracks set last=? where id=?", (old_ts, tid))
-            same_tids.append(tid)
+            chill_ids.append(tc)
 
-        build_vibes(db, force=True)
+        _add_list(db, "Heavy Session", metal_ids)
+        _add_list(db, "Night Ambient", chill_ids)
 
-        # Pin 3 tracks of "SameArtist" (exceeding artist_limit=2!) at exact coordinates
-        # plus check out-of-bounds clamping on one pinned node
-        pinned_in = [
-            {"id": same_tids[0], "x": 700.0, "y": 340.0},
-            {"id": same_tids[1], "x": 520.5, "y": 210.5},
-            {"id": same_tids[2], "x": 880.0, "y": 460.0},
-        ]
-
-        # Test all 4 modes: mix, new, forgotten, venture
-        for mode in ("mix", "new", "forgotten", "venture"):
-            mode_defaults = engine.MODES[mode]
-            cfg = engine.config({"mode": mode, **mode_defaults})
-            res = get_wave_map(
-                db,
-                cfg,
-                False,
-                set(),
-                [],
-                [(same_tids[0], 1.0)],
-                engine.WEIGHTS,
-                current_id=same_tids[0],
-                pinned=pinned_in,
-                artist_limit=2,
-                limit=34,
-                now=now,
+        # Log chronological listening session: finished 3 metal tracks, skipped chill
+        for step, (tid, act, rew) in enumerate(
+            [
+                (metal_ids[0], "finish", 0.68),
+                (metal_ids[1], "like", 1.0),
+                (chill_ids[0], "skip", 0.22),
+                (metal_ids[2], "more", 0.92),
+                (metal_ids[3], "finish", 0.68),
+            ]
+        ):
+            db.execute(
+                "insert into events(tid, action, at, reward, details) values(?,?,?,?,?)",
+                (tid, act, now - (10 - step) * 180, rew, "{}"),
             )
-            self.assertEqual(res["mode"], mode)
-            self.assertTrue(res["vibe"]["active"])
-            self.assertIsInstance(res["stats"], dict)
-            self.assertTrue(len(res["regions"]) >= 1)
 
-            nodes = res["nodes"]
-            # Pinned nodes preserved in exact order with exact coordinates and pinned=True
-            pinned_out = [n for n in nodes if n["pinned"]]
-            self.assertEqual([n["id"] for n in pinned_out], [p["id"] for p in pinned_in])
-            for p_in, p_out in zip(pinned_in, pinned_out):
-                self.assertEqual(p_out["x"], p_in["x"])
-                self.assertEqual(p_out["y"], p_in["y"])
+        res1 = train_neural_seq(db, epochs=2, warm_start=False)
+        res2 = train_neural_seq(db, epochs=6, warm_start=True)
+        self.assertTrue(res2["trained"])
+        self.assertLessEqual(res2["loss"], res1["loss"])
+        self.assertTrue(neural_status(db)["ready"])
 
-            # No duplicate IDs across pinned and free nodes
-            all_ids = [n["id"] for n in nodes]
-            self.assertEqual(len(all_ids), len(set(all_ids)))
-
-            # artist_limit=2 enforced on FREE nodes only (pinned 3 tracks of SameArtist all survived!)
-            free_nodes = [n for n in nodes if not n["pinned"]]
-            if free_nodes:
-                ph = ",".join("?" * len(free_nodes))
-                artists_map = dict(
-                    db.execute(
-                        f"select id, artist from tracks where id in ({ph})",
-                        tuple(n["id"] for n in free_nodes),
-                    )
-                )
-                free_counts: dict[str, int] = {}
-                for fn in free_nodes:
-                    a = engine.norm(artists_map[fn["id"]])
-                    free_counts[a] = free_counts.get(a, 0) + 1
-                    self.assertLessEqual(free_counts[a], 2, f"artist_limit violated for {a} in mode={mode}")
-
-            # Every node strictly inside [80, 1320] x [70, 610] and collision-free (>= 100px)
-            for n in nodes:
-                self.assertGreaterEqual(n["x"], 80.0)
-                self.assertLessEqual(n["x"], 1320.0)
-                self.assertGreaterEqual(n["y"], 70.0)
-                self.assertLessEqual(n["y"], 610.0)
-                for key in ("id", "x", "y", "pinned", "cluster_id", "region", "why"):
-                    self.assertIn(key, n)
-
-            for i in range(len(nodes)):
-                for j in range(i + 1, len(nodes)):
-                    if nodes[i]["pinned"] and nodes[j]["pinned"]:
-                        continue
-                    dist = ((nodes[i]["x"] - nodes[j]["x"]) ** 2 + (nodes[i]["y"] - nodes[j]["y"]) ** 2) ** 0.5
-                    self.assertGreaterEqual(dist, 100.0, f"Overlap ({dist:.1f}px) in mode={mode}")
-
-            # Full map (`mix`) should have 4..7 region labels
-            if mode == "mix":
-                self.assertEqual(len(nodes), 34)
-                self.assertGreaterEqual(len(res["regions"]), 4)
-                self.assertLessEqual(len(res["regions"]), 7)
-                for reg in res["regions"]:
-                    for key in ("name", "x", "y", "cluster_id"):
-                        self.assertIn(key, reg)
-
-        # Refreshing the same mode with exclude refreshes free nodes while keeping pinned fixed
-        cfg_mix = engine.config({"mode": "mix", **engine.MODES["mix"]})
-        r1 = get_wave_map(
-            db, cfg_mix, False, set(), [], [], engine.WEIGHTS, pinned=pinned_in, limit=20, now=now
+        scores = score_neural_sequence(
+            db, [metal_ids[2], metal_ids[3]], [(metal_ids[2], 1.25), (chill_ids[0], -0.6)], now=now
         )
-        free1 = {n["id"] for n in r1["nodes"] if not n["pinned"]}
-        r2 = get_wave_map(
-            db, cfg_mix, False, free1, [], [], engine.WEIGHTS, pinned=pinned_in, limit=20, now=now
-        )
-        free2 = {n["id"] for n in r2["nodes"] if not n["pinned"]}
-        self.assertTrue(free1.isdisjoint(free2))
-        self.assertEqual(
-            [(n["id"], n["x"], n["y"]) for n in r2["nodes"] if n["pinned"]],
-            [(p["id"], p["x"], p["y"]) for p in pinned_in],
-        )
-        db.close()
+        self.assertGreater(scores[metal_ids[4]], scores[chill_ids[4]])
 
-    def test_get_wave_map_graceful_without_embeddings(self):
-        """Legacy DB with no embeddings/clusters/track_tags still produces a clean, collision-free wave map."""
-        db = _make_db(enriched=False)
-        tids = [
-            _add_track(
-                db,
-                f"Band{i}",
-                f"Track{i}",
-                meta={"genre": "rock" if i % 2 == 0 else "jazz"},
-                has_candidate_col=False,
-            )
-            for i in range(18)
-        ]
-        cfg = engine.config({"mode": "mix", "explore": 0})
-        res = get_wave_map(
+        # Verify engine.rank includes `neural` feature in auto mode
+        rows, _ = engine.rank(
             db,
-            cfg,
+            engine.config({"explore": 0, "spacing": 0}),
             False,
-            set(),
-            [],
-            [],
+            set(metal_ids[:4]) | {chill_ids[0]},
+            [metal_ids[2], metal_ids[3]],
+            [(metal_ids[2], 1.25), (chill_ids[0], -0.6)],
+            6,
             engine.WEIGHTS,
-            current_id=tids[0],
-            limit=18,
+            now=now,
         )
-        self.assertEqual(len(res["nodes"]), 18)
-        self.assertTrue(res["nodes"][0]["pinned"])
-        self.assertEqual(res["nodes"][0]["id"], tids[0])
-        self.assertTrue(len(res["regions"]) >= 1)
-        for i in range(len(res["nodes"])):
-            for j in range(i + 1, len(res["nodes"])):
-                a, b = res["nodes"][i], res["nodes"][j]
-                d = ((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2) ** 0.5
-                self.assertGreaterEqual(d, 100.0)
+        self.assertIn("neural", rows[0]["features"])
+        self.assertIn(rows[0]["id"], {metal_ids[4], metal_ids[5]})
         db.close()
 
     def test_discover_excludes_already_heard_and_demotes_recent_tail(self):

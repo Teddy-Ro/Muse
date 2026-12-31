@@ -16,6 +16,7 @@ from .cache import LibraryCache
 from .covers import cover_path, extract_embedded_cover, save_cover_url
 from .matching import (
     Download,
+    Hit,
     Recording,
     Stream,
     Video,
@@ -61,8 +62,8 @@ def _release_flight(tid: int, event: threading.Event) -> None:
         event.set()
 
 
-def _save_cover_bg(root: Path, tid: int, url: str) -> None:
-    if not url or cover_path(root, tid):
+def _save_cover_bg(root: Path, tid: int, url: str, *, overwrite: bool = False) -> None:
+    if not url or (not overwrite and cover_path(root, tid)):
         return
     threading.Thread(target=save_cover_url, args=(root, tid, url), daemon=True).start()
 
@@ -179,7 +180,14 @@ class Jobs:
         return tid, count
 
     def replace_version(
-        self, tid: int, source: str, query: str, ref: str, song: dict
+        self,
+        tid: int,
+        source: str,
+        query: str,
+        ref: str,
+        song: dict,
+        *,
+        fallback_hit=None,
     ) -> tuple[int, bool, bool]:
         """Replace audio on an existing track immediately without changing artist, title, likes, playlists, or history."""
         if source not in self.enabled():
@@ -198,6 +206,7 @@ class Jobs:
             meta = json.loads(row["meta"] or "{}")
             for key in ("youtube", "share", "openverse"):
                 meta.pop(key, None)
+            meta["v"] = int(time.time() * 1000)
             self.db.execute(
                 "update tracks set path='', stream='', meta=? where id=?",
                 (json.dumps(meta), tid),
@@ -217,7 +226,7 @@ class Jobs:
                 for cached_file in cache_dir.glob(f"{tid}.*"):
                     cached_file.unlink(missing_ok=True)
         if song.get("cover_url"):
-            _save_cover_bg(self.root, tid, song["cover_url"])
+            _save_cover_bg(self.root, tid, song["cover_url"], overwrite=True)
 
         hit = None
         try:
@@ -227,10 +236,23 @@ class Jobs:
             log.warning("Immediate replace lookup %s failed for %s: %s", source, tid, exc)
             if isinstance(exc, Throttled):
                 self.catalogue.pause(source, exc.seconds)
+        if hit is None and fallback_hit is not None:
+            hit = fallback_hit
 
-        if hit is not None and source in DOWNLOAD_PROVIDERS:
+        if hit is not None and isinstance(hit.asset, Video) and any(
+            k in self.enabled() for k in ("ytmusic", "ytsearch", "youtube")
+        ):
+            rec = hit.song
+            hit = Hit(
+                rec,
+                hit.ref,
+                YtDlpAsset(f"https://music.youtube.com/watch?v={hit.asset.video_id}", rec.cover_url),
+            )
+
+        dl_source = "ytmusic" if source == "youtube" and hit is not None and isinstance(hit.asset, YtDlpAsset) else source
+        if hit is not None and (dl_source in DOWNLOAD_PROVIDERS or isinstance(hit.asset, YtDlpAsset)):
             ready, is_streaming = self.ensure_stream(
-                tid, preferred=(source, hit), wait_complete=False
+                tid, preferred=(dl_source, hit), wait_complete=False
             )
             return tid, ready, is_streaming
 

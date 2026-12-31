@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
@@ -26,18 +27,59 @@ class Connect extends StatefulWidget {
 class _ConnectState extends State<Connect> {
   final address = TextEditingController();
   final password = TextEditingController();
+  final _prefs = SharedPreferencesAsync();
   bool busy = false;
+  bool restoring = true;
   String? error;
   MuseApi? api;
 
   @override
   void initState() {
     super.initState();
-    SharedPreferencesAsync().getString('server').then((value) {
-      if (mounted && value != null && address.text.isEmpty) {
-        address.text = value;
+    _restoreSavedSession();
+  }
+
+  void _persistSession(String? cookie) {
+    if (cookie == null || cookie.isEmpty) {
+      unawaited(_prefs.remove('session'));
+    } else {
+      unawaited(_prefs.setString('session', cookie));
+    }
+  }
+
+  Future<void> _restoreSavedSession() async {
+    try {
+      final results = await Future.wait([
+        _prefs.getString('server'),
+        _prefs.getString('session'),
+      ]);
+      if (!mounted) return;
+      final savedServer = results[0];
+      final savedSession = results[1];
+      if (savedServer != null &&
+          savedServer.isNotEmpty &&
+          address.text.isEmpty) {
+        address.text = savedServer;
       }
-    });
+      if (savedServer != null &&
+          savedServer.isNotEmpty &&
+          savedSession != null &&
+          savedSession.isNotEmpty) {
+        try {
+          api = MuseApi(
+            savedServer,
+            initialSession: savedSession,
+            onSessionChanged: _persistSession,
+          );
+        } on MuseError {
+          await _prefs.remove('session');
+        }
+      }
+    } catch (_) {
+      // Fall back cleanly to manual sign-in if preferences fail to load.
+    } finally {
+      if (mounted) setState(() => restoring = false);
+    }
   }
 
   Future<void> connect() async {
@@ -48,12 +90,12 @@ class _ConnectState extends State<Connect> {
     });
     MuseApi? client;
     try {
-      client = MuseApi(address.text);
+      client = MuseApi(address.text, onSessionChanged: _persistSession);
       await client.login(password.text);
-      await SharedPreferencesAsync().setString(
-        'server',
-        client.base.toString(),
-      );
+      await _prefs.setString('server', client.base.toString());
+      if (client.sessionCookie != null) {
+        await _prefs.setString('session', client.sessionCookie!);
+      }
       if (!mounted) {
         client.close();
         return;
@@ -74,6 +116,18 @@ class _ConnectState extends State<Connect> {
     }
   }
 
+  Future<void> _handleLogout({bool revokeOnServer = false}) async {
+    final client = api;
+    setState(() => api = null);
+    await _prefs.remove('session');
+    if (client != null) {
+      if (revokeOnServer) {
+        await client.logout();
+      }
+      client.close();
+    }
+  }
+
   @override
   void dispose() {
     address.dispose();
@@ -87,11 +141,11 @@ class _ConnectState extends State<Connect> {
     if (api != null) {
       return Library(
         api: api!,
-        logout: () {
-          api?.close();
-          setState(() => api = null);
-        },
+        logout: () => unawaited(_handleLogout(revokeOnServer: true)),
       );
+    }
+    if (restoring) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     return Scaffold(
       body: SafeArea(
@@ -180,24 +234,44 @@ ThemeData museTheme() => ThemeData(
     seedColor: accent,
     brightness: Brightness.dark,
     primary: accent,
+    surface: surface,
   ),
   fontFamily: 'Manrope',
   fontFamilyFallback: const ['ManropeCyrillic'],
-  scaffoldBackgroundColor: Colors.black,
-  bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panel),
+  scaffoldBackgroundColor: bg,
+  bottomSheetTheme: const BottomSheetThemeData(
+    backgroundColor: surface,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+  ),
   iconTheme: const IconThemeData(color: ink),
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(
       backgroundColor: ink,
-      foregroundColor: Colors.black,
+      foregroundColor: bg,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
     ),
   ),
-  inputDecorationTheme: InputDecorationTheme(
+  outlinedButtonTheme: OutlinedButtonThemeData(
+    style: OutlinedButton.styleFrom(
+      foregroundColor: ink,
+      side: const BorderSide(color: hairline),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+    ),
+  ),
+  inputDecorationTheme: const InputDecorationTheme(
     filled: true,
     fillColor: panel,
     border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide.none,
+      borderRadius: BorderRadius.zero,
+      borderSide: BorderSide(color: hairline),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.zero,
+      borderSide: BorderSide(color: hairline),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.zero,
+      borderSide: BorderSide(color: accent),
     ),
   ),
 );

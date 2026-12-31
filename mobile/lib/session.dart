@@ -82,6 +82,8 @@ class Session extends ChangeNotifier {
 
   bool _closed = false, loading = true, preparing = false, compact = false;
   bool _loaded = false;
+  bool _buffering = false;
+  bool _startingPlay = false;
   int _playGen = 0;
   int _rebalanceGen = 0;
   int _seeks = 0;
@@ -110,6 +112,8 @@ class Session extends ChangeNotifier {
   bool localVibeUrl = false;
   bool canDownload = false;
   bool waveMode = false;
+  bool loopTrack = false;
+  int? boostedTrackId;
   Json? liveVibe;
   Json? enrichStatus;
   Json? gdriveStatus;
@@ -119,6 +123,7 @@ class Session extends ChangeNotifier {
   String? activePromptLabel;
 
   Set<int> get heardIds => Set.unmodifiable(_heardIds);
+  bool isBoosted(Track? t) => t != null && boostedTrackId == t.id;
   String get mode => config['mode']?.toString() ?? 'mix';
   String get modeName => (modes[mode] ?? modes['mix']!).$1;
   int get rebalanceOffset => (config['rebalanceOffset'] as num?)?.toInt() ?? 0;
@@ -164,6 +169,10 @@ class Session extends ChangeNotifier {
   Track? get current => queue.isEmpty ? null : queue[index].track;
   bool get hasNext => index + 1 < queue.length;
   bool get hasPrevious => index > 0;
+  bool get isBusyLoading =>
+      preparing ||
+      _startingPlay ||
+      (_loaded && _buffering && player.playing);
   Duration get position => _loaded ? player.position : _pendingPosition;
   Duration get duration =>
       (_loaded ? player.duration : null) ?? current?.duration ?? Duration.zero;
@@ -191,11 +200,12 @@ class Session extends ChangeNotifier {
         }
       },
       onPause: () async {
-        if (preparing) {
+        if (preparing || _startingPlay) {
           await cancelLoad();
-        } else if (player.playing) {
+        } else if (player.playing || _buffering) {
           await player.pause();
           _syncMediaControls(playingOverride: false);
+          _changed();
         }
       },
       onToggle: toggle,
@@ -205,10 +215,21 @@ class Session extends ChangeNotifier {
     );
 
     _playingSub = player.playingStream.distinct().listen((isPlaying) {
-      if (!_closed) _syncMediaControls(playingOverride: isPlaying);
+      if (!_closed) {
+        if (isPlaying) _startingPlay = false;
+        _syncMediaControls(playingOverride: isPlaying);
+        _changed();
+      }
     });
 
     _completion = player.processingStateStream.distinct().listen((state) {
+      final nowBuffering =
+          state == ProcessingState.loading ||
+          state == ProcessingState.buffering;
+      if (nowBuffering != _buffering) {
+        _buffering = nowBuffering;
+        _changed();
+      }
       if (state != ProcessingState.completed ||
           !_loaded ||
           preparing ||
@@ -217,15 +238,21 @@ class Session extends ChangeNotifier {
       }
       final finished = current!;
       final seeks = _seeks;
+      if (loopTrack) {
+        unawaited(_event(finished, 'repeat', fraction: 1, seeks: seeks));
+        unawaited(() async {
+          await seek(Duration.zero);
+          await _resume();
+        }());
+        return;
+      }
       _recordContext(finished.id, 0.5);
       unawaited(_event(finished, 'finish', fraction: 1, seeks: seeks));
       if (hasNext) {
         unawaited(_advanceAfterFinish());
       } else {
-        player.pause();
-        seek(Duration.zero);
-        _syncMediaControls(playingOverride: false);
-        unawaited(_rebalanceIfWave());
+        // Auto-continue into Flow when reaching the end of an album, playlist, or queue.
+        unawaited(_autoContinueFlow(finished));
       }
     });
   }
@@ -279,6 +306,84 @@ class Session extends ChangeNotifier {
       reportDeparture: false,
     );
     await _rebalanceIfWave();
+  }
+
+  Future<void> _autoContinueFlow(Track finished) async {
+    try {
+      final flowCfg = Map<String, dynamic>.from(config);
+      if (!waveMode) {
+        flowCfg['source'] = 'track';
+        flowCfg['seed'] = finished.id.toString();
+      }
+      final res = await api.wave(
+        flowCfg,
+        audio: true,
+        onDemand: canDownload,
+        exclude: {..._heardIds, finished.id}.toList(),
+        tail: _recentTail(),
+        context: List<List<num>>.from(sessionContext),
+        presetVector: activePresetVector,
+      );
+      if (_closed) return;
+      final rows = canDownload ? Track.fromAllRows(res) : Track.fromRows(res);
+      final existing = {for (final e in queue) e.track.id};
+      final added = <Entry>[
+        for (final t in rows)
+          if (!existing.contains(t.id)) (track: t, from: 'Flow'),
+      ];
+      if (added.isNotEmpty) {
+        waveMode = true;
+        queue = [...queue, ...added];
+        _changed();
+        await _start(
+          queue,
+          index + 1,
+          isWave: true,
+          recordSkip: false,
+          reportDeparture: false,
+        );
+        return;
+      }
+    } catch (_) {
+      // Best-effort auto-continue; fall back to pause on error.
+    }
+    await player.pause();
+    await seek(Duration.zero);
+    _syncMediaControls(playingOverride: false);
+    _changed();
+  }
+
+  void toggleLoop() {
+    loopTrack = !loopTrack;
+    try {
+      unawaited(player.setLoopMode(loopTrack ? LoopMode.one : LoopMode.off));
+    } catch (_) {
+      // Unit test fakes may not implement setLoopMode; completion handler also loops.
+    }
+    _changed();
+  }
+
+  Future<void> toggleBoost(Track t) async {
+    if (boostedTrackId == t.id) {
+      boostedTrackId = null;
+      sessionContext.removeWhere((item) => item.isNotEmpty && item.first == t.id);
+      _changed();
+      await _rebalanceIfWave(offsetOverride: 0);
+      return;
+    }
+    boostedTrackId = t.id;
+    _recordContext(t.id, 1.5);
+    _changed();
+    unawaited(_event(t, 'more'));
+    if (waveMode) {
+      await _rebalanceIfWave(offsetOverride: 0);
+    } else {
+      await startFromTrack(t);
+    }
+    // Best-effort background neighbour expansion when discovery is permitted
+    if (permissions['listenbrainz'] == true || permissions['enrichment'] == true) {
+      unawaited(discoverSimilar(t).catchError((_) => 0));
+    }
   }
 
   void _changed() {
@@ -1027,73 +1132,18 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<WaveMapResult> fetchWaveMap({
-    String? mode,
-    int? currentId,
-    List<MapNode> pinned = const [],
-    int artistLimit = 2,
-  }) async {
-    if (mode != null && mode.isNotEmpty) {
-      config = {...config, ...?presets[mode] as Json?, 'mode': mode};
-      _changed();
-    }
-    final result = await api.waveMap(
-      config,
-      currentId: currentId ?? current?.id,
-      pinned: pinned,
-      exclude: _heardIds.toList(),
-      tail: _recentTail(),
-      context: List<List<num>>.from(sessionContext),
-      artistLimit: artistLimit,
-      onDemand: canDownload,
-      presetVector: activePresetVector,
-    );
-    if (result.vibe != null) {
-      updateLiveVibeLabelEnglish(result.vibe);
-      _changed();
-    }
-    return result;
-  }
-
-  void applyMapRoute(List<Track> routeTracks, {String label = 'Map'}) {
-    if (queue.isEmpty) {
-      if (routeTracks.isEmpty) return;
-      queue = entries(routeTracks, label);
-      index = 0;
-      _loaded = false;
-      _changed();
-      _syncMediaControls();
-      return;
-    }
-    final curId = current!.id;
-    final seen = <int>{curId};
-    final routeEntries = <Entry>[];
-    for (final t in routeTracks) {
-      if (seen.add(t.id)) {
-        routeEntries.add((track: t, from: label));
-      }
-    }
-    queue = [...queue.sublist(0, index + 1), ...routeEntries];
-    _changed();
-    _syncMediaControls();
-  }
-
-  Future<void> playFromMap(Track track, List<Track> routeTracks) async {
-    final seen = <int>{track.id};
-    final nextQueue = <Entry>[
-      (track: track, from: 'Map'),
-      for (final t in routeTracks)
-        if (seen.add(t.id)) (track: t, from: 'Map'),
-    ];
-    await _start(nextQueue, 0, isWave: true, recordSkip: false);
-  }
-
   Future<void> cancelLoad() async {
     _playGen++;
     preparing = false;
+    _startingPlay = false;
+    _buffering = false;
+    _loaded = false;
     _changed();
     try {
       await player.pause();
+    } catch (_) {}
+    try {
+      await player.stop();
     } catch (_) {}
     _syncMediaControls(playingOverride: false);
     _changed();
@@ -1159,7 +1209,18 @@ class Session extends ChangeNotifier {
 
     final gen = ++_playGen;
     preparing = true;
+    _startingPlay = false;
+    if (entriesToPlay != null &&
+        entriesToPlay.isNotEmpty &&
+        i >= 0 &&
+        i < entriesToPlay.length) {
+      queue = entriesToPlay;
+      index = i;
+      _pendingPosition = at;
+      _loaded = false;
+    }
     _changed();
+    _syncMediaControls(playingOverride: true);
     try {
       final from = modeName;
       List<Entry> next;
@@ -1231,19 +1292,20 @@ class Session extends ChangeNotifier {
 
       if (_closed || gen != _playGen) return false;
       await player.setUrl(
-        api.url('play/${track.id}').toString(),
+        api.playUrl(track).toString(),
         headers: api.headers,
         initialPosition: at,
       );
       if (_closed || gen != _playGen) {
         try {
-          await player.pause();
+          await player.stop();
         } catch (_) {}
         return false;
       }
       _loaded = true;
       _heardIds.add(track.id);
-      unawaited(_resume());
+      _startingPlay = true;
+      unawaited(_resume(gen));
       unawaited(_event(track, 'play'));
       _syncMediaControls(playingOverride: true);
       _prefetchUpcoming();
@@ -1262,11 +1324,24 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> _resume() async {
+  Future<void> _resume([int? expectedGen]) async {
     try {
+      if (expectedGen != null && (_closed || expectedGen != _playGen)) {
+        _startingPlay = false;
+        return;
+      }
       await player.play();
+      if (expectedGen != null && (_closed || expectedGen != _playGen)) {
+        try {
+          await player.pause();
+        } catch (_) {}
+        return;
+      }
+      _startingPlay = false;
       _syncMediaControls(playingOverride: true);
+      _changed();
     } catch (e) {
+      _startingPlay = false;
       if (!_closed) onError(e);
     }
   }
@@ -1286,9 +1361,12 @@ class Session extends ChangeNotifier {
         recordSkip: false,
         reportDeparture: false,
       );
-    } else if (player.playing) {
+    } else if (player.playing || _startingPlay) {
+      _playGen++;
+      _startingPlay = false;
       await player.pause();
       _syncMediaControls(playingOverride: false);
+      _changed();
     } else {
       await _resume();
     }

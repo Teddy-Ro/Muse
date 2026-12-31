@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -28,7 +29,7 @@ from engine import DEFAULT, MODES, WEIGHTS, clamp, config, learn, norm, rank
 from library import SCHEMA, jamendo, metadata, parse, related, upsert
 from muse.audio import stage
 from muse.cache import LibraryCache
-from muse.covers import COVER_EXTS, cover_path, extract_embedded_cover
+from muse.covers import COVER_EXTS, album_cover_path, cover_path, extract_embedded_cover
 from muse.jobs import SCHEMA as JOB_SCHEMA
 from muse.jobs import Jobs, process_jobs
 from muse.providers import Catalogue, configured
@@ -75,11 +76,25 @@ except ImportError:
             "pending_links": 0,
         }
 
-    def enrich_once(con, *, limit=20, permissions=None):
+    def enrich_once(con, *, limit=20, permissions=None, root=None):
         return {"processed": 0}
 
-    def process_enrichment(app_context, get_db):
+    def process_enrichment(app_context, get_db, *, root=None):
         return None
+
+
+try:
+    from muse.neural_seq import maybe_online_update_neural, neural_status, train_neural_seq
+except ImportError:
+
+    def neural_status(con):
+        return {"ready": False, "trained_events": 0, "current_events": 0, "trained_samples": 0}
+
+    def train_neural_seq(con, **kwargs):
+        return {"trained": False, "samples": 0, "events": 0, "loss": 0.0}
+
+    def maybe_online_update_neural(con, **kwargs):
+        return False
 
 
 try:
@@ -87,125 +102,47 @@ try:
         BANDIT_SIGNALS,
         build_vibes,
         get_clap_presets,
-        get_map_points,
         get_vibes,
-        get_wave_map,
         ingest_feature_record,
         rebalance_queue,
         rename_vibe,
         session_vibe_summary,
     )
 except ImportError:
-    try:
-        from muse.recsys_v2 import (
-            BANDIT_SIGNALS,
-            build_vibes,
-            get_clap_presets,
-            get_map_points,
-            get_vibes,
-            ingest_feature_record,
-            rebalance_queue,
-            rename_vibe,
-            session_vibe_summary,
-        )
-    except ImportError:
-        BANDIT_SIGNALS = tuple(WEIGHTS) + ("graph", "cluster")
+    BANDIT_SIGNALS = tuple(WEIGHTS) + ("graph", "cluster")
 
-        def build_vibes(con, *, force=False):
-            return []
+    def build_vibes(con, *, force=False):
+        return []
 
-        def get_vibes(con):
-            return []
+    def get_vibes(con):
+        return []
 
-        def rename_vibe(con, cluster_id, name):
-            return None
+    def rename_vibe(con, cluster_id, name):
+        return None
 
-        def get_map_points(con):
-            return {"points": [], "clusters": []}
+    def session_vibe_summary(con, context):
+        return {"active": False, "strength": 0.0, "boost": [], "avoid": [], "label": ""}
 
-        def session_vibe_summary(con, context):
-            return {"active": False, "strength": 0.0, "boost": [], "avoid": [], "label": ""}
-
-        def rebalance_queue(
-            con, c, playable, excluded, tail, context, current_queue, learned, *, offset=0, now=None, **kwargs
-        ):
-            locked = [int(i) for i in current_queue[: max(0, int(offset))]]
-            rows, stats = rank(con, c, playable, set(excluded) | set(locked), tail, context, 30, learned, now=now)
-            vibe = session_vibe_summary(con, context)
-            return rows, stats, vibe
-
-        def ingest_feature_record(con, data):
-            if data.get("type") == "clap_presets":
-                con.execute(
-                    "insert or replace into settings values(?,?)",
-                    ("clap_presets", json.dumps({"model": data.get("model", "clap"), "presets": data.get("presets", [])})),
-                )
-                return None, "clap_presets"
-            tid = upsert(con, data, "features")
-            return tid, "track"
-
-        def get_clap_presets(con):
-            return []
-
-    def get_wave_map(
-        con,
-        c,
-        playable,
-        excluded,
-        tail,
-        context,
-        learned,
-        *,
-        current_id=None,
-        pinned=None,
-        artist_limit=2,
-        limit=34,
-        now=None,
+    def rebalance_queue(
+        con, c, playable, excluded, tail, context, current_queue, learned, *, offset=0, now=None, **kwargs
     ):
-        pinned_list = list(pinned or [])
-        pinned_ids = {int(p["id"]) for p in pinned_list if "id" in p}
-        rows, stats = rank(
-            con, c, playable, set(excluded) | pinned_ids, tail, context, max(limit, 34), learned, now=now
-        )
-        nodes = [
-            {
-                "id": int(p["id"]),
-                "x": max(80.0, min(1320.0, float(p["x"]))),
-                "y": max(70.0, min(610.0, float(p["y"]))),
-                "pinned": True,
-                "cluster_id": None,
-                "region": "",
-                "why": {},
-            }
-            for p in pinned_list
-            if "id" in p
-        ]
-        cols = 7
-        idx = 0
-        for r in rows:
-            if len(nodes) >= limit:
-                break
-            x = 140.0 + (idx % cols) * 180.0
-            y = 110.0 + (idx // cols) * 125.0
-            idx += 1
-            nodes.append(
-                {
-                    "id": int(r["id"]),
-                    "x": max(80.0, min(1320.0, x)),
-                    "y": max(70.0, min(610.0, y)),
-                    "pinned": False,
-                    "cluster_id": None,
-                    "region": "",
-                    "why": r,
-                }
+        locked = [int(i) for i in current_queue[: max(0, int(offset))]]
+        rows, stats = rank(con, c, playable, set(excluded) | set(locked), tail, context, 30, learned, now=now)
+        vibe = session_vibe_summary(con, context)
+        return rows, stats, vibe
+
+    def ingest_feature_record(con, data):
+        if data.get("type") == "clap_presets":
+            con.execute(
+                "insert or replace into settings values(?,?)",
+                ("clap_presets", json.dumps({"model": data.get("model", "clap"), "presets": data.get("presets", [])})),
             )
-        return {
-            "nodes": nodes,
-            "regions": [],
-            "mode": c["mode"],
-            "vibe": session_vibe_summary(con, context),
-            "stats": stats,
-        }
+            return None, "clap_presets"
+        tid = upsert(con, data, "features")
+        return tid, "track"
+
+    def get_clap_presets(con):
+        return []
 
 
 try:
@@ -277,10 +214,33 @@ LIMIT = int(os.getenv("WAVE_CACHE_MB", "5120")) * 1024**2
 catalogue = Catalogue(configured(CLIENT))
 DEFAULT_PREFETCH = 5
 MAX_PREFETCH = 30
+def _load_or_create_secret_key(data_dir: Path) -> str:
+    env_key = (os.getenv("WAVE_SECRET_KEY") or "").strip()
+    if len(env_key) >= 32:
+        return env_key
+    key_file = data_dir / "secret.key"
+    try:
+        if key_file.is_file():
+            saved = key_file.read_text(encoding="utf-8").strip()
+            if len(saved) >= 32:
+                return saved
+        data_dir.mkdir(exist_ok=True, parents=True)
+        generated = secrets.token_hex(32)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(generated)
+        return generated
+    except OSError:
+        return secrets.token_hex(32)
+
+
 app = Flask(__name__)
 app.config.update(
-    SECRET_KEY=secrets.token_hex(32),
+    SECRET_KEY=(_load_or_create_secret_key(DATA) if DATA.is_dir() else secrets.token_hex(32)),
     MAX_CONTENT_LENGTH=150 * 1024**2,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+    SESSION_REFRESH_EACH_REQUEST=True,
+    SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Strict",
     SESSION_COOKIE_SECURE=bool(os.getenv("WAVE_HTTPS")),
 )
@@ -290,6 +250,7 @@ rank_lock = threading.Lock()
 def initialize():
     for folder in (DATA, DATA / "files", DATA / "cache", DATA / "covers"):
         folder.mkdir(exist_ok=True, parents=True)
+    app.config["SECRET_KEY"] = _load_or_create_secret_key(DATA)
     with closing(sqlite3.connect(DATA / "wave.db")) as con:
         con.executescript(SCHEMA + JOB_SCHEMA)
         with con:
@@ -324,6 +285,44 @@ def track(i):
     if not t:
         abort(404)
     return t
+
+
+def _album_cover_index(con) -> dict[tuple[str, str], int]:
+    cached = getattr(g, "_album_cover_index", None)
+    if cached is not None:
+        return cached
+    cids = _available_cover_ids()
+    idx: dict[tuple[str, str], int] = {}
+    if cids:
+        id_list = sorted(cids)
+        for start in range(0, len(id_list), 500):
+            chunk = id_list[start : start + 500]
+            ph = ",".join("?" * len(chunk))
+            for tid, artist, alb in con.execute(
+                f"select id, artist, trim(coalesce(json_extract(meta, '$.album'), '')) from tracks where id in ({ph})",
+                chunk,
+            ):
+                if artist and alb:
+                    idx.setdefault((norm(artist), norm(alb)), int(tid))
+    g._album_cover_index = idx
+    return idx
+
+
+def _track_cover_file(con, t, meta_dict: dict | None = None) -> Path | None:
+    direct = cover_path(DATA, t["id"])
+    if direct is not None:
+        return direct
+    m = meta_dict if meta_dict is not None else json.loads(t["meta"] or "{}")
+    alb = str(m.get("album") or "").strip()
+    if not alb:
+        return None
+    shared = album_cover_path(DATA, t["artist"], alb)
+    if shared is not None:
+        return shared
+    sib_id = _album_cover_index(con).get((norm(t["artist"]), norm(alb)))
+    if sib_id is not None:
+        return cover_path(DATA, sib_id)
+    return None
 
 
 def public(t):
@@ -366,7 +365,7 @@ def public(t):
         playable=storage != "none",
         cloud=path.startswith("cloud/"),
         candidate=bool(t["candidate"]) if "candidate" in t.keys() else False,
-        cover=f"/api/cover/{t['id']}" if cover_path(DATA, t["id"]) else None,
+        cover=f"/api/cover/{t['id']}" if _track_cover_file(db(), t, m) is not None else None,
     )
 
 
@@ -459,6 +458,7 @@ def login():
         time.sleep(0.6)
         abort(401)
     session.clear()
+    session.permanent = True
     session["ok"] = True
     return jsonify(ok=True)
 
@@ -484,15 +484,26 @@ def _touch_list(pid):
 def _ordered_lists(con):
     activity = get("list_activity", {})
     rows = con.execute(
-        """select l.id, l.name, count(i.tid) as n, coalesce(max(t.last), 0) as last_played
+        """select l.id, l.name, count(i.tid) as n, coalesce(max(t.last), 0) as last_played,
+                  group_concat(i.tid) as tids
            from lists l
            left join items i on l.id = i.pid
            left join tracks t on t.id = i.tid
            group by l.id"""
     ).fetchall()
+    cover_ids = _available_cover_ids()
     result = []
     for row in rows:
         item = dict(row)
+        raw_tids = item.pop("tids", None) or ""
+        covers = []
+        if raw_tids and cover_ids:
+            for part in raw_tids.split(","):
+                if part.isdigit() and int(part) in cover_ids:
+                    covers.append(f"/api/cover/{part}")
+                    if len(covers) >= 4:
+                        break
+        item["covers"] = covers
         item["activity"] = max(float(item.pop("last_played") or 0), float(activity.get(str(row["id"]), 0)))
         result.append(item)
     result.sort(key=lambda x: (x["activity"], x["id"]), reverse=True)
@@ -570,6 +581,7 @@ def state():
         maxPrefetch=MAX_PREFETCH,
         vibes=_vibes_summary(con),
         enrich=enrich_status(con),
+        neural=neural_status(con),
         gdrive=gdrive_status(con, GDriveStorage.from_env()),
         clapPresets=get_clap_presets(con),
         localVibeUrl=bool(os.getenv("LOCAL_VIBE_URL")),
@@ -734,7 +746,14 @@ def albums():
                 "artist": r["artist"],
                 "year": r["year"] if r["year"] is not None else "",
                 "count": r["count"],
-                "cover": _first_cover(r["ids"], cover_ids),
+                "cover": _first_cover(r["ids"], cover_ids)
+                or (
+                    f"/api/cover/{r['ids'].split(',', 1)[0]}"
+                    if r["ids"]
+                    and r["ids"].split(",", 1)[0].isdigit()
+                    and album_cover_path(DATA, r["artist"], r["name"]) is not None
+                    else None
+                ),
             }
             for r in rows[:limit]
         ],
@@ -889,6 +908,10 @@ def import_features():
 @app.get("/api/cover/<int:i>")
 def cover(i):
     path = cover_path(DATA, i)
+    if not path:
+        row = db().execute("select * from tracks where id=?", (i,)).fetchone()
+        if row:
+            path = _track_cover_file(db(), row)
     if not path:
         abort(404)
     return send_file(path, conditional=True)
@@ -1220,92 +1243,6 @@ def vibe_rename(cid):
     return jsonify(vibe=vibe, vibes=get_vibes(con))
 
 
-@app.get("/api/map")
-def song_map():
-    con = db()
-    data = get_map_points(con)
-    if not data.get("points"):
-        has_tracks = con.execute("select 1 from tracks where coalesce(candidate, 0)=0 limit 1").fetchone()
-        if has_tracks:
-            with con:
-                build_vibes(con, force=False)
-            data = get_map_points(con)
-    return jsonify(data)
-
-
-@app.post("/api/map/wave")
-def map_wave():
-    d = json_body()
-    c = config(d.get("cfg", get("cfg", DEFAULT)))
-    con = db()
-    audio = bool(d.get("audio", True))
-    on_demand = bool(d.get("onDemand")) and jobs().can_download()
-    exclude = _wave_exclude(con, audio, on_demand, d.get("exclude", []))
-    tail = d.get("tail", [])[-100:]
-    ctx = [(int(i), float(v)) for i, v in d.get("context", [])[-10:]]
-    raw_cur = d.get("currentId")
-    current_id = int(raw_cur) if raw_cur is not None and not isinstance(raw_cur, bool) else None
-    raw_pinned = d.get("pinned") or []
-    if not isinstance(raw_pinned, list):
-        raise ValueError("Проверь список закреплённых треков")
-    pinned = []
-    for item in raw_pinned[:60]:
-        if not isinstance(item, dict) or "id" not in item:
-            continue
-        x = float(item.get("x", 700.0))
-        y = float(item.get("y", 340.0))
-        if not (math.isfinite(x) and math.isfinite(y)):
-            continue
-        pinned.append({"id": int(item["id"]), "x": x, "y": y})
-    artist_limit = max(0, min(20, int(d.get("artistLimit", 2))))
-    limit = max(6, min(60, int(d.get("limit", 34))))
-    preset_vec = _parse_preset_vector(d.get("presetVector"))
-    with rank_lock, con:
-        con.execute("begin")
-        map_kwargs = dict(
-            current_id=current_id,
-            pinned=pinned,
-            artist_limit=artist_limit,
-            limit=limit,
-        )
-        if preset_vec is not None:
-            map_kwargs["preset_vector"] = preset_vec
-        raw = get_wave_map(
-            con,
-            c,
-            audio and not on_demand,
-            exclude,
-            tail,
-            ctx,
-            get("weights", WEIGHTS),
-            **map_kwargs,
-        )
-    hydrated = []
-    for node in raw.get("nodes", []):
-        row = con.execute("select * from tracks where id=?", (int(node["id"]),)).fetchone()
-        if not row:
-            continue
-        tr = dict(public(row), why=node.get("why"))
-        hydrated.append(
-            {
-                "id": int(node["id"]),
-                "x": float(node["x"]),
-                "y": float(node["y"]),
-                "pinned": bool(node.get("pinned")),
-                "cluster_id": node.get("cluster_id"),
-                "region": str(node.get("region") or ""),
-                "track": tr,
-            }
-        )
-    return jsonify(
-        nodes=hydrated,
-        regions=raw.get("regions", []),
-        mode=raw.get("mode", c["mode"]),
-        vibe=raw.get("vibe", session_vibe_summary(con, ctx)),
-        stats=raw.get("stats", {}),
-    )
-
-
 @app.get("/api/enrich/status")
 def enrichment_status():
     return jsonify(enrich_status(db()))
@@ -1318,8 +1255,25 @@ def enrichment_run():
         raise ValueError("Нужен JSON")
     limit = max(1, min(100, int(d.get("limit", 20))))
     con = db()
-    result = enrich_once(con, limit=limit, permissions=get("permissions", {}))
+    result = enrich_once(con, limit=limit, permissions=get("permissions", {}), root=DATA)
     return jsonify(result=result, status=enrich_status(con))
+
+
+@app.get("/api/neural/status")
+def neural_status_endpoint():
+    return jsonify(neural_status(db()))
+
+
+@app.post("/api/neural/train")
+def neural_train_endpoint():
+    d = request.get_json(silent=True) or {}
+    if not isinstance(d, dict):
+        raise ValueError("Нужен JSON")
+    epochs = max(1, min(12, int(d.get("epochs", 4))))
+    con = db()
+    with con:
+        result = train_neural_seq(con, epochs=epochs)
+    return jsonify(result=result, status=neural_status(con))
 
 
 @app.get("/api/gdrive/status")
@@ -1534,6 +1488,8 @@ def event():
                 "insert into events(tid,action,at,reward,details) values(?,?,?,?,?)",
                 (i, act, now, reward, json.dumps(details)),
             )
+            if reward is not None and c["auto"] and c["feedback"]:
+                maybe_online_update_neural(db())
     return jsonify(track=public(track(i)), learned=get("weights", WEIGHTS))
 
 
@@ -1684,7 +1640,12 @@ if __name__ == "__main__":
     if host != "127.0.0.1" and not PASSWORD:
         raise SystemExit("Set WAVE_PASSWORD before exposing Wave")
     threading.Thread(target=process_jobs, args=(app.app_context, jobs), daemon=True).start()
-    threading.Thread(target=process_enrichment, args=(app.app_context, db), daemon=True).start()
+    threading.Thread(
+        target=process_enrichment,
+        args=(app.app_context, db),
+        kwargs={"root": DATA},
+        daemon=True,
+    ).start()
     threading.Thread(target=process_gdrive, args=(app.app_context, db, DATA, jobs), daemon=True).start()
     serve(
         app,

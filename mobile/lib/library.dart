@@ -2,16 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:just_audio/just_audio.dart';
 import 'api.dart';
 import 'catalog.dart';
-import 'map_screen.dart';
 import 'player.dart';
 import 'session.dart';
 import 'settings_screen.dart';
 import 'visuals.dart';
 
 enum PageTab {
-  listen('Listen', 'audio-lines'),
-  map('Map', 'orbit'),
-  flow('Flow', 'compass'),
+  flow('Flow', 'audio-lines'),
   library('Library', 'library'),
   search('Search', 'search'),
   history('History', 'history'),
@@ -22,8 +19,6 @@ enum PageTab {
 }
 
 const _navTabs = [
-  PageTab.listen,
-  PageTab.map,
   PageTab.flow,
   PageTab.library,
   PageTab.search,
@@ -45,8 +40,9 @@ class Library extends StatefulWidget {
 
 class _LibraryState extends State<Library> {
   late final Session session;
-  PageTab page = PageTab.listen;
+  PageTab page = PageTab.flow;
   final queueScroll = ScrollController();
+  bool _initialLocated = false;
 
   @override
   void initState() {
@@ -56,7 +52,12 @@ class _LibraryState extends State<Library> {
       widget.player ?? createMuseAudioPlayer(),
       notify,
     );
-    session.initialize();
+    session.initialize().then((_) {
+      if (mounted && !_initialLocated) {
+        _initialLocated = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => locate());
+      }
+    });
   }
 
   @override
@@ -90,25 +91,45 @@ class _LibraryState extends State<Library> {
   void go(PageTab target) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => page = target);
-    if (target == PageTab.queue) {
+    if (target == PageTab.queue || target == PageTab.flow) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         locate();
       });
     }
   }
 
-  void listen() => go(PageTab.listen);
+  void listen() => go(PageTab.flow);
   void flow() => go(PageTab.flow);
+  void openNowPlaying() {
+    if (session.current == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => NowPlayingSheet(
+          session: session,
+          openQueue: () => go(PageTab.queue),
+          more: () {
+            if (session.current != null) more(session.current!);
+          },
+          onArtistTap: (artist) {
+            session.startFromArtist(artist);
+            go(PageTab.flow);
+          },
+        ),
+      ),
+    );
+  }
+
   void locate() {
     if (!queueScroll.hasClients) return;
     final s = session;
     double offset = 0;
     for (int i = 0; i < s.index; i++) {
-      offset += s.compact ? 56 : 68;
+      offset += s.compact ? 54 : 64;
       if (i == 0 || s.queue[i - 1].from != s.queue[i].from) offset += 42;
     }
     queueScroll.jumpTo(
-      (offset - 84).clamp(0.0, queueScroll.position.maxScrollExtent),
+      offset.clamp(0.0, queueScroll.position.maxScrollExtent),
     );
   }
 
@@ -729,6 +750,7 @@ class _LibraryState extends State<Library> {
 
   void chooseSource(String type, [String seed = '']) {
     session.setSource(type, seed);
+    session.startFlow();
     if (page != PageTab.flow) flow();
   }
 
@@ -780,6 +802,7 @@ class _LibraryState extends State<Library> {
         entry.value.$1,
         () {
           session.setMode(entry.key);
+          session.startFlow();
           flow();
         },
         selected: session.mode == entry.key,
@@ -1017,12 +1040,10 @@ class _LibraryState extends State<Library> {
   );
 
   Widget navigation() => Container(
-    padding: const EdgeInsets.all(5),
-    height: 62,
-    decoration: BoxDecoration(
-      color: const Color(0xff101010),
-      borderRadius: BorderRadius.circular(36),
-      border: Border.all(color: Colors.white12),
+    height: 58,
+    decoration: const BoxDecoration(
+      color: surface,
+      border: Border(top: BorderSide(color: hairline)),
     ),
     child: Row(
       children: [
@@ -1034,32 +1055,36 @@ class _LibraryState extends State<Library> {
   Widget navItem(PageTab tab) {
     final selected =
         page == tab ||
-        (page == PageTab.queue && tab == PageTab.listen) ||
+        (page == PageTab.queue && tab == PageTab.flow) ||
         (page == PageTab.history && tab == PageTab.library);
     return Semantics(
       selected: selected,
       button: true,
       child: InkWell(
         onTap: () => go(tab),
-        borderRadius: BorderRadius.circular(28),
         child: Container(
           decoration: BoxDecoration(
-            color: selected ? Colors.white10 : null,
-            borderRadius: BorderRadius.circular(28),
+            border: Border(
+              top: BorderSide(
+                color: selected ? accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             spacing: 3,
             children: [
-              glyph(tab.icon, 20, selected ? accent : muted),
+              glyph(tab.icon, 19, selected ? accent : muted),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
-                  tab.label,
+                  tab.label.toUpperCase(),
                   style: type(
                     10,
                     color: selected ? ink : muted,
-                    weight: FontWeight.w600,
+                    weight: FontWeight.w700,
+                    spacing: 0.9,
                   ),
                 ),
               ),
@@ -1078,30 +1103,26 @@ class _LibraryState extends State<Library> {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
       final body = switch (page) {
-        PageTab.listen => Listen(
+        PageTab.flow => FlowDeck(
           session,
-          openQueue: () => go(PageTab.queue),
-          openSearch: () => go(PageTab.search),
+          queueScroll: queueScroll,
+          openNowPlaying: openNowPlaying,
           openSettings: openSettings,
-          openFlow: flow,
           selectMode: selectMode,
           selectSource: selectSource,
-          more: () => more(session.current!),
-        ),
-        PageTab.map => MapScreen(
-          session,
-          openListen: listen,
-          openQueue: () => go(PageTab.queue),
+          locateCurrent: locate,
           more: more,
+          onArtistTap: (artist) {
+            session.startFromArtist(artist);
+          },
         ),
         PageTab.queue => queue(),
-        PageTab.flow => tune(),
         PageTab.library => libraryWithHistoryBar(),
         _ => Catalog(
           session,
           page.label,
           key: ValueKey(page),
-          listen: listen,
+          listen: openNowPlaying,
           newList: createList,
           more: more,
         ),
@@ -1115,7 +1136,7 @@ class _LibraryState extends State<Library> {
         },
         child: Scaffold(
           body: SafeArea(
-            top: page != PageTab.listen,
+            top: true,
             bottom: keyboard,
             child: body,
           ),
@@ -1123,16 +1144,13 @@ class _LibraryState extends State<Library> {
               ? null
               : SafeArea(
                   top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 5, 12, 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (session.current != null && page != PageTab.listen)
-                          MiniPlayer(session, listen),
-                        navigation(),
-                      ],
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (session.current != null && page != PageTab.flow)
+                        MiniPlayer(session, openNowPlaying),
+                      navigation(),
+                    ],
                   ),
                 ),
         ),

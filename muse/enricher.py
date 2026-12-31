@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from functools import partial
+from pathlib import Path
 
 import requests
 from ytmusicapi import YTMusic
@@ -17,6 +18,7 @@ from ytmusicapi.exceptions import YTMusicError
 from engine import clamp, norm
 from library import _match_recording, clean_artist, clean_title, metadata
 
+from .covers import COVER_EXTS, album_cover_key, album_cover_path, cover_path, save_album_cover_url
 from .network import HEADERS
 
 log = logging.getLogger(__name__)
@@ -30,7 +32,8 @@ _VIDEO_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
 _REQUEST_TIMEOUT = (4, 10)
 _REQUEST_DELAY = 0.25
 _MAX_META_BATCH = 50
-_MAX_CANDIDATES_PER_SOURCE = 20
+_MAX_CANDIDATES_PER_SOURCE = 25
+DEFAULT_CANDIDATE_TARGET_POOL = 12_000
 
 ENRICH_SCHEMA = """
 create table if not exists track_tags(
@@ -488,6 +491,23 @@ def _pass_mbid(db: sqlite3.Connection, limit: int, stats: dict) -> None:
         limit ?""",
         (limit,),
     ).fetchall()
+
+    if len(rows) < limit:
+        extra = db.execute(
+            """select t.id, t.artist, t.title, t.meta
+            from tracks t
+            left join enrich_state e on e.tid = t.id
+            left join links l on l.candidate = t.id
+            where coalesce(t.candidate, 0) = 1
+              and not t.disliked and not t.reported
+              and coalesce(json_extract(t.meta, '$.mbid'), '') = ''
+              and coalesce(e.mbid_at, 0) = 0
+            group by t.id
+            order by coalesce(sum(l.strength), 0) desc, t.id desc
+            limit ?""",
+            (limit - len(rows),),
+        ).fetchall()
+        rows = [*rows, *extra]
 
     for idx, row in enumerate(rows):
         tid, artist, title, raw_meta = row[0], row[1], row[2], row[3]
@@ -1013,6 +1033,34 @@ def _pass_links(
         (limit,),
     ).fetchall()
 
+    # 2nd-hop taste-centered expansion into candidate=1 pool up to CANDIDATE_TARGET_POOL (~12k)
+    if len(rows) < limit:
+        target_pool = max(
+            0, int(os.getenv("CANDIDATE_TARGET_POOL", str(DEFAULT_CANDIDATE_TARGET_POOL)))
+        )
+        cur_cands = int(
+            db.execute("select count(*) from tracks where coalesce(candidate, 0) = 1").fetchone()[0]
+            or 0
+        )
+        if cur_cands < target_pool:
+            hop_rows = db.execute(
+                """select t.id, t.artist, t.title, t.meta, coalesce(e.mbid_at, 0) as mbid_at
+                from tracks t
+                join links l on l.candidate = t.id
+                join tracks s on s.id = l.seed
+                left join enrich_state e on e.tid = t.id
+                where coalesce(t.candidate, 0) = 1
+                  and not t.disliked and not t.reported
+                  and coalesce(e.links_at, 0) = 0
+                  and coalesce(s.candidate, 0) = 0
+                  and not s.disliked
+                group by t.id
+                order by max(s.liked) desc, max(s.plays) desc, sum(l.strength) desc, t.id asc
+                limit ?""",
+                (limit - len(rows),),
+            ).fetchall()
+            rows = [*rows, *hop_rows]
+
     for idx, row in enumerate(rows):
         tid, artist, title, raw_meta, mbid_at = row[0], row[1], row[2], row[3], float(row[4] or 0)
         try:
@@ -1041,10 +1089,195 @@ def _pass_links(
                 _mark_state(db, tid, "links_at", time.time())
 
 
+def _propagate_local_and_artist_tags(db: sqlite3.Connection, stats: dict) -> None:
+    """Propagate meta.genre and artist-level folksonomy tags to already-checked tracks missing tags."""
+    # 1. Seed track_tags from track meta.genre when a track has no tags yet
+    genre_rows = db.execute(
+        """select t.id, json_extract(t.meta, '$.genre')
+        from tracks t
+        left join track_tags tt on tt.tid = t.id
+        where tt.tid is null
+          and coalesce(json_extract(t.meta, '$.genre'), '') != ''
+        limit 250"""
+    ).fetchall()
+    if genre_rows:
+        with db:
+            for tid, raw_genre in genre_rows:
+                for idx, part in enumerate(re.split(r"[,;/]", str(raw_genre or ""))):
+                    tag = _clean_tag(part)
+                    if tag:
+                        w = round(max(0.35, 0.85 - 0.1 * idx), 4)
+                        db.execute(
+                            "insert or ignore into track_tags(tid, tag, weight, source) values(?, ?, ?, 'meta')",
+                            (int(tid), tag, w),
+                        )
+                        stats["tags"] += 1
+
+    # 2. Propagate top artist tags to untagged tracks whose MBID/meta pass already finished
+    untagged = db.execute(
+        """select t.id, t.artist
+        from tracks t
+        join enrich_state e on e.tid = t.id
+        left join track_tags tt on tt.tid = t.id
+        where tt.tid is null
+          and coalesce(e.mbid_at, 0) > 0
+          and (coalesce(json_extract(t.meta, '$.mbid'), '') = '' or coalesce(e.meta_at, 0) > 0)
+        limit 200"""
+    ).fetchall()
+    if not untagged:
+        return
+
+    artist_tags: dict[str, list[tuple[str, float]]] = {}
+    for row in untagged:
+        na = norm(clean_artist(row[1]) or row[1])
+        if not na or na in artist_tags:
+            continue
+        found = db.execute(
+            """select tt.tag, avg(tt.weight) as w, count(*) as c
+            from track_tags tt
+            join tracks t2 on t2.id = tt.tid
+            where substr(t2.key, 1, instr(t2.key, char(10)) - 1) = ?
+              and tt.source != 'artist_inferred'
+            group by tt.tag
+            order by c desc, w desc
+            limit 4""",
+            (norm(row[1]),),
+        ).fetchall()
+        artist_tags[na] = [
+            (str(r[0]), round(clamp(float(r[1]) * 0.65), 4)) for r in found if r[0]
+        ]
+
+    with db:
+        for tid, artist in untagged:
+            na = norm(clean_artist(artist) or artist)
+            for tag, w in artist_tags.get(na, ()):
+                if w >= 0.15:
+                    db.execute(
+                        "insert or ignore into track_tags(tid, tag, weight, source) values(?, ?, ?, 'artist_inferred')",
+                        (int(tid), tag, w),
+                    )
+                    stats["tags"] += 1
+
+
+def _pass_album_covers(
+    db: sqlite3.Connection,
+    root: Path,
+    limit: int,
+    *,
+    ytm_ok: bool,
+    lb_ok: bool,
+    stats: dict,
+) -> None:
+    """Fetch 1 shared cover image per uncovered library album without downloading track audio."""
+    if not ytm_ok and not lb_ok:
+        return
+    covered_tids: set[int] = set()
+    cdir = root / "covers"
+    if cdir.is_dir():
+        for entry in os.scandir(cdir):
+            if entry.is_file():
+                stem, dot, ext = entry.name.partition(".")
+                if dot and f".{ext}" in COVER_EXTS and stem.isdigit():
+                    covered_tids.add(int(stem))
+
+    tried_raw = db.execute("select value from settings where k='album_covers_tried'").fetchone()
+    try:
+        tried: dict[str, float] = json.loads(tried_raw[0]) if tried_raw else {}
+        if not isinstance(tried, dict):
+            tried = {}
+    except ValueError:
+        tried = {}
+    now = time.time()
+
+    albums = db.execute(
+        """select artist, trim(coalesce(json_extract(meta, '$.album'), '')) as alb,
+                  group_concat(id) as ids
+           from tracks
+           where coalesce(candidate, 0) = 0
+             and not disliked and not reported
+             and trim(coalesce(json_extract(meta, '$.album'), '')) != ''
+           group by lower(artist), lower(alb)
+           order by sum(liked) desc, count(*) desc
+           limit 250"""
+    ).fetchall()
+
+    pending: list[tuple[str, str, str]] = []
+    for artist, alb, raw_ids in albums:
+        key = album_cover_key(artist, alb)
+        if not key:
+            continue
+        if album_cover_path(root, artist, alb) is not None:
+            continue
+        if raw_ids and any(p.isdigit() and int(p) in covered_tids for p in raw_ids.split(",")):
+            continue
+        if now - float(tried.get(key, 0.0)) < 7 * 86400:
+            continue
+        pending.append((str(artist), str(alb), key))
+        if len(pending) >= max(1, min(limit, 8)):
+            break
+
+    if not pending:
+        return
+
+    yt_client = None
+    if ytm_ok:
+        req_sess = requests.Session()
+        req_sess.request = partial(req_sess.request, timeout=_REQUEST_TIMEOUT)
+        yt_client = YTMusic(requests_session=req_sess)
+
+    for idx, (artist, alb, key) in enumerate(pending):
+        if idx > 0:
+            _sleep(_REQUEST_DELAY)
+        cover_url = ""
+        if yt_client is not None:
+            try:
+                q = f"{clean_artist(artist) or artist} {alb}"
+                hits = yt_client.search(q, filter="albums", limit=2) or yt_client.search(q, filter="songs", limit=2) or []
+                for h in hits:
+                    thumbs = (h or {}).get("thumbnails") or []
+                    if thumbs and isinstance(thumbs[-1], dict) and thumbs[-1].get("url"):
+                        cover_url = str(thumbs[-1]["url"])
+                        break
+            except (YTMusicError, requests.RequestException, OSError, ValueError, TypeError):
+                cover_url = ""
+        if not cover_url and lb_ok:
+            try:
+                q = f'artist:"{clean_artist(artist) or artist}" AND releasegroup:"{alb}"'
+                mb = _http_get_json(
+                    "https://musicbrainz.org/ws/2/release-group/",
+                    {"query": q, "fmt": "json", "limit": 1},
+                )
+                rgs = (mb or {}).get("release-groups") if isinstance(mb, dict) else None
+                if isinstance(rgs, list) and rgs and isinstance(rgs[0], dict) and rgs[0].get("id"):
+                    rg_id = str(rgs[0]["id"]).strip()
+                    cover_url = f"https://coverartarchive.org/release-group/{rg_id}/front-500"
+            except (_RateLimited, _RequestFailed):
+                cover_url = ""
+
+        tried[key] = time.time()
+        if cover_url and save_album_cover_url(root, artist, alb, cover_url) is not None:
+            stats["album_covers"] = stats.get("album_covers", 0) + 1
+
+    # Bound stored tried map
+    if len(tried) > 4000:
+        cutoff = sorted(tried.values(), reverse=True)[3000]
+        tried = {k: v for k, v in tried.items() if v >= cutoff}
+    if _has_table(db, "settings"):
+        with db:
+            db.execute(
+                "insert or replace into settings values('album_covers_tried', ?)",
+                (json.dumps(tried),),
+            )
+
+
 def enrich_once(
-    db: sqlite3.Connection, *, limit: int = 20, permissions: dict | None = None
+    db: sqlite3.Connection,
+    *,
+    limit: int = 20,
+    permissions: dict | None = None,
+    root: Path | None = None,
 ) -> dict:
-    """Run one polite rate-limited enrichment batch across MBID, metadata/tags, and links."""
+    """Run one polite rate-limited enrichment batch across MBID, metadata/tags, links, and album covers."""
     if not _has_table(db, "enrich_state") or not _has_column(db, "tracks", "candidate"):
         ensure_schema(db)
 
@@ -1077,9 +1310,13 @@ def enrich_once(
         _pass_metadata(db, limit, stats)
 
     _pass_links(db, limit, lb_ok=lb_ok, ytm_ok=ytm_ok, lfm_key=lfm_key, stats=stats)
+    _propagate_local_and_artist_tags(db, stats)
+    if root is not None:
+        _pass_album_covers(db, root, limit, ytm_ok=ytm_ok, lb_ok=lb_ok, stats=stats)
 
     stats["worked"] = any(
-        stats[k] > 0 for k in ("mbid", "meta", "tags", "links", "artist_links", "candidates")
+        stats.get(k, 0) > 0
+        for k in ("mbid", "meta", "tags", "links", "artist_links", "candidates", "album_covers")
     )
     return stats
 
@@ -1095,10 +1332,11 @@ def process_enrichment(
     app_context,
     get_db,
     *,
+    root: Path | None = None,
     stop_event: threading.Event | None = None,
     idle_sleep: float = 30.0,
-    active_sleep: float = 5.0,
-    batch_limit: int = 10,
+    active_sleep: float = 4.0,
+    batch_limit: int = 15,
 ) -> None:
     """Background daemon loop calling enrich_once with polite sleeps when permitted."""
     while stop_event is None or not stop_event.is_set():
@@ -1110,7 +1348,10 @@ def process_enrichment(
                     ensure_schema(con)
                 perms = _load_permissions(con)
                 if _enrichment_allowed(perms):
-                    result = enrich_once(con, limit=batch_limit, permissions=perms)
+                    kwargs = {"limit": batch_limit, "permissions": perms}
+                    if root is not None:
+                        kwargs["root"] = root
+                    result = enrich_once(con, **kwargs)
                     worked = bool(result.get("worked"))
         except Exception:
             log.exception("Could not run background enrichment")

@@ -454,7 +454,7 @@ void main() {
   });
 
   testWidgets(
-    '7-button English player row, Live Vibe chip, and full Track Action Sheet',
+    'Monolith FlowDeck, expandable NowPlayingSheet, Live Vibe chip, and Track Action Sheet',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -472,17 +472,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify 7 player buttons exist in English
-      expect(find.byTooltip('On device'), findsOneWidget);
-      expect(find.byTooltip('Dislike'), findsOneWidget);
+      // Verify core Monolith FlowDeck controls
+      expect(find.byTooltip('Boost similar tracks'), findsOneWidget);
       expect(find.byTooltip('Previous'), findsOneWidget);
       expect(find.byTooltip('Play'), findsOneWidget);
       expect(find.byTooltip('Next'), findsOneWidget);
-      expect(find.byTooltip('Add to Favorites'), findsOneWidget);
-      expect(find.byTooltip('More'), findsOneWidget);
+      expect(find.byTooltip('Add to Favorites'), findsWidgets);
+      expect(find.byTooltip('More'), findsWidgets);
 
       // Trigger like -> rebalance -> Live Vibe chip appears
-      await tester.tap(find.byTooltip('Add to Favorites'));
+      await tester.tap(find.byTooltip('Add to Favorites').first);
       await tester.pumpAndSettle();
       expect(find.text('Energetic Synthwave'), findsOneWidget);
 
@@ -492,7 +491,7 @@ void main() {
       expect(find.text('Energetic Synthwave'), findsNothing);
 
       // More menu exposes full English action set including Replace audio version & Track info
-      await tester.tap(find.byTooltip('More'));
+      await tester.tap(find.byTooltip('More').first);
       await tester.pumpAndSettle();
       expect(find.text('Replace audio version'), findsOneWidget);
       expect(find.text('Find similar tracks'), findsOneWidget);
@@ -508,14 +507,14 @@ void main() {
   );
 
   testWidgets(
-    'Interactive MapScreen in English: drag-draw, drag-back undo, mode refresh preserving pinned nodes, and MiniPlayer swipe',
+    'Map tab is removed and Next/Pause remain responsive while loading',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
       final api = _V2MockApi();
-      final player = _FakePlayer();
+      final player = _FakePlayer()..pendingSetUrl = Completer<Duration?>();
       await tester.pumpWidget(
         MaterialApp(
           theme: museTheme(),
@@ -524,66 +523,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open Map tab
-      await tester.tap(find.text('Map'));
-      await tester.pumpAndSettle();
+      // Map tab is gone from bottom navigation
+      expect(find.text('Map'), findsNothing);
 
-      expect(find.text('Midnight City'), findsAtLeastNWidgets(1));
-      expect(find.text('Route'), findsOneWidget);
-      expect(find.text('Flow'), findsAtLeastNWidgets(1));
-      expect(find.text('Discover'), findsOneWidget);
-      expect(find.text('Forgotten'), findsOneWidget);
-      expect(find.text('Explore'), findsOneWidget);
-      expect(find.byType(MiniPlayer), findsOneWidget);
-
-      // Control gesture: A -> B -> C -> back to B -> D -> release
-      final posA = tester.getCenter(find.byKey(const ValueKey('map-node-1')));
-      final posB = tester.getCenter(find.byKey(const ValueKey('map-node-2')));
-      final posC = tester.getCenter(find.byKey(const ValueKey('map-node-3')));
-      final posD = tester.getCenter(find.byKey(const ValueKey('map-node-4')));
-
-      final gesture = await tester.startGesture(posA);
-      await gesture.moveTo(posB);
+      // Start loading track 1 -> preparing is true, PlayButton shows Pause and Next stays responsive!
+      await tester.tap(find.byTooltip('Play'));
       await tester.pump();
-      await gesture.moveTo(posC);
+      expect(find.byTooltip('Pause'), findsOneWidget);
+      final nextBtn = find.ancestor(
+        of: find.byTooltip('Next'),
+        matching: find.byType(IconButton),
+      );
+      expect(tester.widget<IconButton>(nextBtn).onPressed, isNotNull);
+
+      // Tapping Pause while loading cancels load cleanly
+      await tester.tap(find.byTooltip('Pause'));
       await tester.pump();
-      await gesture.moveTo(posB);
-      await tester.pump();
-      await gesture.moveTo(posD);
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
-
-      expect(find.text('1'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget);
-      expect(find.text('3'), findsNothing);
-
-      // Tap Discover mode card -> pinned nodes (1, 2, 4) preserved
-      await tester.tap(find.text('Discover'));
-      await tester.pumpAndSettle();
-      expect(api.mapRequests.length, greaterThanOrEqualTo(2));
-      final pinned = (api.mapRequests.last['pinned'] as List).cast<Map>();
-      expect(pinned.map((p) => p['id']).toList(), [1, 2, 4]);
-
-      // Undo & Clear
-      await tester.tap(find.byTooltip('Undo'));
-      await tester.pumpAndSettle();
-      expect(find.text('1'), findsOneWidget);
-      expect(find.text('2'), findsNothing);
-
-      await tester.tap(find.byTooltip('Clear'));
-      await tester.pumpAndSettle();
-      expect(find.text('1'), findsNothing);
-
-      // Filters sheet in English
-      await tester.tap(find.byTooltip('Filters'));
-      await tester.pumpAndSettle();
-      expect(find.text('Max tracks per artist'), findsOneWidget);
+      expect(find.byTooltip('Play'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('Clean Flow screen with Moods & Vibes sheet and full SettingsScreen', (
+  testWidgets('Clean FlowDeck with Seed Source sheet and full SettingsScreen', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -600,14 +561,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Open Flow tab — Vibes/Moods hidden cleanly behind Moods & Vibes button
-    await tester.tap(find.text('Flow').last);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Moods & Vibes'), findsOneWidget);
+    // FlowDeck opens directly on launch — Vibes/Moods hidden cleanly behind SEED SOURCE square
+    expect(find.text('SEED SOURCE'), findsOneWidget);
     expect(find.text('Night Synthwave'), findsNothing);
 
-    // Open Moods & Vibes sheet
+    // Open Seed Source sheet -> Moods & Vibes
+    await tester.tap(find.text('SEED SOURCE'));
+    await tester.pumpAndSettle();
+    expect(find.text('Moods & Vibes'), findsOneWidget);
     await tester.tap(find.text('Moods & Vibes'));
     await tester.pumpAndSettle();
     expect(find.text('MY VIBES'), findsOneWidget);

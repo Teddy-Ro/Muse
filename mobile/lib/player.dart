@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'api.dart';
@@ -12,52 +13,59 @@ class PlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dim = size ?? (large ? 64.0 : 44.0);
-    return StreamBuilder<bool>(
-      stream: session.player.playingStream,
-      initialData: session.player.playing,
-      builder: (_, snapshot) {
-        final playing = snapshot.data == true;
-        final preparing = session.preparing;
-        return IconButton(
-          style: IconButton.styleFrom(
-            backgroundColor: large ? ink : null,
-            fixedSize: Size.square(dim),
-            padding: EdgeInsets.zero,
-          ),
-          tooltip: preparing || playing ? 'Pause' : 'Play',
-          onPressed: () {
-            if (session.preparing) {
-              session.cancelLoad();
-            } else {
-              session.toggle();
-            }
-          },
-          icon: preparing
-              ? Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    SizedBox.square(
-                      dimension: large ? dim - 16 : 30,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
-                        color: large ? Colors.black54 : accent,
+    final dim = size ?? (large ? 58.0 : 42.0);
+    return ListenableBuilder(
+      listenable: session,
+      builder: (_, _) => StreamBuilder<bool>(
+        stream: session.player.playingStream,
+        initialData: session.player.playing,
+        builder: (_, snapshot) {
+          final playing = snapshot.data == true || session.player.playing;
+          final busyLoading = session.isBusyLoading;
+          final canPause = busyLoading || playing;
+          return IconButton(
+            style: IconButton.styleFrom(
+              backgroundColor: large ? ink : null,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.zero,
+              ),
+              fixedSize: Size.square(dim),
+              padding: EdgeInsets.zero,
+            ),
+            tooltip: canPause ? 'Pause' : 'Play',
+            onPressed: () {
+              if (session.preparing) {
+                session.cancelLoad();
+              } else {
+                session.toggle();
+              }
+            },
+            icon: busyLoading
+                ? Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox.square(
+                        dimension: large ? dim - 16 : 28,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.0,
+                          color: large ? Colors.black54 : accent,
+                        ),
                       ),
-                    ),
-                    Icon(
-                      Icons.pause_rounded,
-                      size: large ? 26 : 18,
-                      color: large ? Colors.black : ink,
-                    ),
-                  ],
-                )
-              : Icon(
-                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  size: large ? 38 : 30,
-                  color: large ? Colors.black : ink,
-                ),
-        );
-      },
+                      Icon(
+                        Icons.pause_rounded,
+                        size: large ? 24 : 18,
+                        color: large ? bg : ink,
+                      ),
+                    ],
+                  )
+                : Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: large ? 34 : 28,
+                    color: large ? bg : ink,
+                  ),
+          );
+        },
+      ),
     );
   }
 }
@@ -65,17 +73,17 @@ class PlayButton extends StatelessWidget {
 Widget skip(Session session, {bool previous = false, bool compact = false}) {
   final allowed = previous ? session.index > 0 : session.hasNext;
   return SizedBox(
-    width: compact ? 36 : 42,
-    height: 44,
+    width: compact ? 34 : 42,
+    height: compact ? 38 : 44,
     child: IconButton(
       padding: EdgeInsets.zero,
       tooltip: previous ? 'Previous' : 'Next',
-      onPressed: allowed && !session.preparing
+      onPressed: allowed
           ? () => previous ? session.skipPrevious() : session.skipNext()
           : null,
       icon: Icon(
         previous ? Icons.skip_previous_rounded : Icons.skip_next_rounded,
-        size: compact ? 28 : 32,
+        size: compact ? 24 : 30,
         color: allowed ? ink : Colors.white24,
       ),
     ),
@@ -98,38 +106,38 @@ class AvailabilityButton extends StatelessWidget {
     final state = session.availabilityOf(track);
     final (icon, tooltip, onTap) = switch (state) {
       'device' => (
-        const Icon(Icons.check_circle_outline_rounded, size: 22, color: ink),
+        const Icon(Icons.check_circle_outline_rounded, size: 20, color: ink),
         'On device',
         null,
       ),
       'server' => (
-        const Icon(Icons.circle_outlined, size: 22, color: muted),
+        const Icon(Icons.circle_outlined, size: 20, color: muted),
         'Available on server',
         () => session.downloadTrack(track),
       ),
       'loading' => (
         const SizedBox.square(
-          dimension: 20,
+          dimension: 18,
           child: CircularProgressIndicator(strokeWidth: 2, color: ink),
         ),
         'Downloading…',
         null,
       ),
       'failed' => (
-        const Icon(Icons.highlight_off_rounded, size: 22, color: accent),
+        const Icon(Icons.highlight_off_rounded, size: 20, color: accent),
         'Download failed — tap to retry',
         () => session.downloadTrack(track),
       ),
       _ => (
-        const Icon(Icons.add_circle_outline_rounded, size: 22, color: ink),
+        const Icon(Icons.add_circle_outline_rounded, size: 20, color: ink),
         'Download track',
         () => session.downloadTrack(track),
       ),
     };
 
     return SizedBox(
-      width: compact ? 36 : 40,
-      height: 44,
+      width: compact ? 34 : 40,
+      height: 40,
       child: IconButton(
         padding: EdgeInsets.zero,
         tooltip: tooltip,
@@ -155,32 +163,31 @@ class LiveVibeChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
       decoration: BoxDecoration(
-        color: const Color(0x28e63946),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0x66e63946)),
+        color: accentSoft,
+        border: Border.all(color: accentLine),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.auto_awesome_rounded, size: 14, color: accent),
+          const Icon(Icons.auto_awesome_rounded, size: 13, color: accent),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: type(12, color: ink, weight: FontWeight.w600),
+              style: type(11.5, color: ink, weight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 2),
           SizedBox(
-            width: 26,
-            height: 26,
+            width: 24,
+            height: 24,
             child: IconButton(
               padding: EdgeInsets.zero,
               tooltip: 'Reset live vibe',
               onPressed: session.resetVibe,
-              icon: const Icon(Icons.close_rounded, size: 15, color: ink),
+              icon: const Icon(Icons.close_rounded, size: 14, color: ink),
             ),
           ),
         ],
@@ -189,6 +196,74 @@ class LiveVibeChip extends StatelessWidget {
   }
 }
 
+/// Smooth horizontal PageView synchronized with `session.queue` and `session.index`.
+class _QueuePager extends StatefulWidget {
+  final Session session;
+  final Widget Function(BuildContext context, Track track) itemBuilder;
+  const _QueuePager({required this.session, required this.itemBuilder});
+
+  @override
+  State<_QueuePager> createState() => _QueuePagerState();
+}
+
+class _QueuePagerState extends State<_QueuePager> {
+  late PageController _controller;
+  int _lastIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastIndex = widget.session.index;
+    _controller = PageController(initialPage: _lastIndex);
+  }
+
+  @override
+  void didUpdateWidget(_QueuePager oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final target = widget.session.index;
+    if (target != _lastIndex && _controller.hasClients) {
+      final delta = (target - _lastIndex).abs();
+      _lastIndex = target;
+      if (delta == 1) {
+        unawaited(
+          _controller.animateToPage(
+            target,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      } else {
+        _controller.jumpToPage(target);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = widget.session.queue;
+    if (q.isEmpty) return const SizedBox.shrink();
+    return PageView.builder(
+      controller: _controller,
+      itemCount: q.length,
+      onPageChanged: (page) {
+        if (page != widget.session.index) {
+          _lastIndex = page;
+          unawaited(widget.session.jump(page));
+        }
+      },
+      itemBuilder: (ctx, i) => widget.itemBuilder(ctx, q[i].track),
+    );
+  }
+}
+
+/// Monolith collapsed bottom mini-player: sharp 0px strip with top red progress line,
+/// smooth horizontal swipe between tracks, and ONLY Heart + Play/Pause on the right.
 class MiniPlayer extends StatelessWidget {
   final Session session;
   final VoidCallback open;
@@ -196,62 +271,59 @@ class MiniPlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = session.current!;
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragEnd: (details) {
-        final v = details.primaryVelocity ?? 0;
-        if (v < -180) {
-          session.skipNext();
-        } else if (v > 180) {
-          session.skipPrevious();
-        }
-      },
-      child: Container(
-        height: 70,
-        margin: const EdgeInsets.only(bottom: 9),
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xff1e1f23), Color(0xff131316)],
-          ),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xff262629)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 16,
-              offset: Offset(0, 6),
+    final t = session.current;
+    if (t == null) return const SizedBox.shrink();
+    return Container(
+      height: 62,
+      decoration: const BoxDecoration(
+        color: surface,
+        border: Border(top: BorderSide(color: hairline)),
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: RepaintBoundary(
+              child: StreamBuilder<Duration>(
+                stream: session.player.positionStream,
+                builder: (_, _) => LinearProgressIndicator(
+                  minHeight: 2,
+                  color: accent,
+                  backgroundColor: Colors.transparent,
+                  value:
+                      (session.position.inMilliseconds /
+                              math.max(1, session.duration.inMilliseconds))
+                          .clamp(0.0, 1.0),
+                ),
+              ),
             ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 6, 3),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 6, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _QueuePager(
+                    session: session,
+                    itemBuilder: (_, track) => InkWell(
                       onTap: open,
-                      borderRadius: BorderRadius.circular(12),
                       child: Row(
                         children: [
-                          art(session, t, 48, radius: 8),
-                          const SizedBox(width: 11),
+                          art(session, track, 44, radius: 0),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 line(
-                                  t.title,
-                                  type(14.5, weight: FontWeight.w600),
+                                  track.title,
+                                  type(13.5, weight: FontWeight.w700),
                                 ),
-                                const SizedBox(height: 2),
-                                line(t.artist, type(12.5, color: muted)),
+                                const SizedBox(height: 1),
+                                line(track.artist, type(12, color: muted)),
                               ],
                             ),
                           ),
@@ -259,392 +331,717 @@ class MiniPlayer extends StatelessWidget {
                       ),
                     ),
                   ),
-                  heart(session, t, size: 20, width: 40),
-                  PlayButton(session, size: 42),
-                  skip(session, compact: true),
-                ],
-              ),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: RepaintBoundary(
-                child: StreamBuilder<Duration>(
-                  stream: session.player.positionStream,
-                  builder: (_, _) => LinearProgressIndicator(
-                    minHeight: 2.5,
-                    color: accent,
-                    backgroundColor: const Color(0x22ffffff),
-                    value:
-                        (session.position.inMilliseconds /
-                                math.max(1, session.duration.inMilliseconds))
-                            .clamp(0.0, 1.0),
-                  ),
                 ),
-              ),
+                heart(session, t, size: 19, width: 40),
+                PlayButton(session, size: 42),
+              ],
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Context-aware left transport button: Boost (⚡) in Flow mode, Shuffle (🔀) in Playlist/Album.
+class _ContextLeftButton extends StatelessWidget {
+  final Session session;
+  final Track track;
+  final bool compact;
+  const _ContextLeftButton({
+    required this.session,
+    required this.track,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isFlow = session.waveMode;
+    if (isFlow) {
+      final active = session.isBoosted(track);
+      return SizedBox(
+        width: compact ? 34 : 42,
+        height: compact ? 38 : 44,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: active ? 'Cancel Boost' : 'Boost similar tracks',
+          onPressed: () => session.toggleBoost(track),
+          icon: Icon(
+            active ? Icons.bolt_rounded : Icons.bolt_outlined,
+            size: compact ? 20 : 23,
+            color: active ? accent : muted,
+          ),
+        ),
+      );
+    }
+    final canShuffle = session.queue.length - session.index > 2;
+    return SizedBox(
+      width: compact ? 34 : 42,
+      height: compact ? 38 : 44,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: 'Shuffle',
+        onPressed: canShuffle ? session.shuffle : null,
+        icon: glyph(
+          'shuffle',
+          compact ? 17 : 20,
+          canShuffle ? muted : Colors.white24,
         ),
       ),
     );
   }
 }
 
-class Listen extends StatelessWidget {
+class _LoopButton extends StatelessWidget {
   final Session session;
-  final VoidCallback openQueue,
-      openSettings,
-      openSearch,
-      openFlow,
-      selectSource,
-      selectMode,
-      more;
-  const Listen(
-    this.session, {
-    super.key,
-    required this.openQueue,
-    required this.openSettings,
-    required this.openSearch,
-    required this.openFlow,
-    required this.selectSource,
-    required this.selectMode,
-    required this.more,
-  });
+  const _LoopButton({required this.session});
 
   @override
   Widget build(BuildContext context) {
-    final t = session.current;
-    final inset = MediaQuery.paddingOf(context).top;
-    final next = session.hasNext
-        ? session.queue[session.index + 1].track
-        : null;
-    return LayoutBuilder(
-      builder: (_, bounds) {
-        final compact = bounds.maxHeight < 640;
-        final tiny = bounds.maxHeight < 550;
-        final width = bounds.maxWidth;
-        final narrow = width <= 360;
-        final coverSize = math.min(width, bounds.maxHeight * .59);
-        final hasLiveVibe = session.liveVibe?['active'] == true;
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: bounds.maxHeight),
-            child: Stack(
-              children: [
-                if (t != null)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: SizedBox(
-                      height: coverSize,
-                      child: Stack(
-                        fit: StackFit.expand,
+    final active = session.loopTrack;
+    return SizedBox(
+      width: 42,
+      height: 44,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: active ? 'Disable repeat track' : 'Repeat track',
+        onPressed: session.toggleLoop,
+        icon: Icon(
+          active ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+          size: 22,
+          color: active ? accent : muted,
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-screen expandable Now Playing player (Monolith 0px + Signal Red).
+class NowPlayingSheet extends StatelessWidget {
+  final Session session;
+  final VoidCallback openQueue;
+  final VoidCallback more;
+  final ValueChanged<String>? onArtistTap;
+
+  const NowPlayingSheet({
+    super.key,
+    required this.session,
+    required this.openQueue,
+    required this.more,
+    this.onArtistTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (ctx, _) {
+      final t = session.current;
+      if (t == null) {
+        return const Scaffold(body: Center(child: Text('Nothing playing')));
+      }
+      final ctxLabel = session.waveMode
+          ? 'FLOW · ${session.modeName.toUpperCase()}'
+          : session.queue[session.index].from.toUpperCase();
+      return Scaffold(
+        backgroundColor: bg,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (_, bounds) {
+              final padX = bounds.maxWidth <= 360 ? 16.0 : 22.0;
+              final coverSide = math
+                  .min(bounds.maxWidth - padX * 2, bounds.maxHeight * 0.44)
+                  .clamp(160.0, 360.0);
+              final hasLiveVibe = session.liveVibe?['active'] == true;
+              return Padding(
+                padding: EdgeInsets.symmetric(horizontal: padX),
+                child: Column(
+                  children: [
+                    // Header: Collapse | Now Playing + context | Queue
+                    SizedBox(
+                      height: 52,
+                      child: Row(
                         children: [
-                          art(session, t, coverSize, radius: 0),
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Color(0xdd000000),
-                                  Color(0x90000000),
-                                  Colors.transparent,
-                                  Color(0x22000000),
-                                  Colors.black,
-                                ],
-                                stops: [0, .23, .45, .58, 1],
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: 'Collapse player',
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              icon: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 26,
+                                color: ink,
                               ),
                             ),
                           ),
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Color(0x66000000), Colors.transparent],
-                              ),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'NOW PLAYING',
+                                  style: type(
+                                    11,
+                                    color: ink,
+                                    weight: FontWeight.w800,
+                                    spacing: 1.4,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                line(
+                                  ctxLabel,
+                                  type(
+                                    10.5,
+                                    color: muted,
+                                    weight: FontWeight.w600,
+                                    spacing: 0.9,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: 'Queue',
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                openQueue();
+                              },
+                              icon: glyph('list-music', 20, ink),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      narrow ? 14 : 20,
-                      inset + 6,
-                      narrow ? 14 : 20,
-                      9,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            glyph('brand', 32),
-                            const SizedBox(width: 7),
-                            Text(
-                              'Muse',
-                              style: type(
-                                23,
-                                weight: FontWeight.w800,
-                                spacing: -1.2,
-                              ),
-                            ),
-                            const Spacer(),
-                            action('search', 'Search', openSearch),
-                            action('settings', 'Settings', openSettings),
-                          ],
+                    if (hasLiveVibe) ...[
+                      const SizedBox(height: 4),
+                      LiveVibeChip(session),
+                    ],
+                    const Spacer(),
+                    // Swipeable square cover art carousel
+                    SizedBox(
+                      width: coverSide,
+                      height: coverSide,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: hairline),
                         ),
-                        if (t == null)
-                          Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                glyph('brand', 108),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Nothing playing yet',
-                                  style: type(23, weight: FontWeight.w700),
-                                ),
-                                const SizedBox(height: 20),
-                                FilledButton(
-                                  onPressed: session.preparing
-                                      ? null
-                                      : session.startFlow,
-                                  child: Text('Start ${session.modeName}'),
-                                ),
-                                TextButton(
-                                  onPressed: openFlow,
-                                  child: const Text('Tune Flow'),
-                                ),
-                              ],
-                            ),
-                          )
-                        else
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        child: _QueuePager(
+                          session: session,
+                          itemBuilder: (_, track) =>
+                              art(session, track, coverSide, radius: 0),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    // Row: [ Bordered Like ] — Title / Artist — [ Bordered More ]
+                    Row(
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: hairline),
+                          ),
+                          child: heart(session, t, size: 20, width: 42),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
                             children: [
-                              Row(
-                                children: [
-                                  InkWell(
-                                    onTap: selectMode,
-                                    child: SizedBox(
-                                      height: 44,
-                                      child: Row(
-                                        children: [
-                                          Text(
-                                            session.modeName,
-                                            style: type(
-                                              14,
-                                              weight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 7),
-                                          glyph('chevron-down', 15),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    height: 13,
-                                    width: 1,
-                                    color: Colors.white24,
-                                    margin: const EdgeInsets.symmetric(
-                                      horizontal: 13,
-                                    ),
-                                  ),
-                                  Flexible(
-                                    child: InkWell(
-                                      onTap: selectSource,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 11,
-                                        ),
-                                        child: line(
-                                          session.sourceName,
-                                          type(14, color: muted),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  action(
-                                    'sliders-horizontal',
-                                    'Tune Flow',
-                                    openFlow,
-                                    size: 17,
-                                    color: muted,
-                                  ),
-                                ],
-                              ),
-                              if (hasLiveVibe) ...[
-                                LiveVibeChip(session),
-                                const SizedBox(height: 8),
-                              ],
                               Text(
                                 t.title,
-                                maxLines: 2,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
                                 style: type(
-                                  t.title.length < 11
-                                      ? 40
-                                      : t.title.length < 18 && !narrow
-                                      ? 33
-                                      : 26,
+                                  20,
                                   weight: FontWeight.w800,
-                                  spacing: -1.4,
+                                  spacing: -0.6,
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              line(t.artist, type(19, color: muted)),
-                              SizedBox(height: compact ? 12 : 22),
-                              RepaintBoundary(
-                                child: SeekBar(session, key: ValueKey(t.id)),
-                              ),
-                              SizedBox(height: compact ? 10 : 16),
-                              // 7-button player row:
-                              // Availability, Dislike, Prev, Play/Pause, Next, Like, More
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  AvailabilityButton(
-                                    session,
-                                    t,
-                                    compact: narrow,
-                                  ),
-                                  SizedBox(
-                                    width: narrow ? 36 : 40,
-                                    height: 44,
-                                    child: IconButton(
-                                      padding: EdgeInsets.zero,
-                                      tooltip: 'Dislike',
-                                      onPressed: () => session.toggleDislike(t),
-                                      icon: Icon(
-                                        session.disliked(t)
-                                            ? Icons.heart_broken_rounded
-                                            : Icons.heart_broken_outlined,
-                                        size: narrow ? 22 : 24,
-                                        color: session.disliked(t)
-                                            ? accent
-                                            : muted,
-                                      ),
-                                    ),
-                                  ),
-                                  skip(
-                                    session,
-                                    previous: true,
-                                    compact: narrow,
-                                  ),
-                                  PlayButton(
-                                    session,
-                                    large: true,
-                                    size: narrow ? 56 : 64,
-                                  ),
-                                  skip(session, compact: narrow),
-                                  heart(
-                                    session,
-                                    t,
-                                    size: narrow ? 22 : 24,
-                                    width: narrow ? 36 : 40,
-                                  ),
-                                  action(
-                                    'ellipsis',
-                                    'More',
-                                    more,
-                                    size: 20,
-                                    color: muted,
-                                    width: narrow ? 36 : 40,
-                                  ),
-                                ],
-                              ),
-                              SizedBox(height: compact ? 12 : 20),
-                              const Divider(height: 1, color: hairline),
-                              Row(
-                                children: [
-                                  InkWell(
-                                    onTap: openQueue,
-                                    child: SizedBox(
-                                      height: 48,
-                                      child: Row(
-                                        children: [
-                                          Text(
-                                            'QUEUE',
-                                            style: type(
-                                              13,
-                                              color: muted,
-                                              weight: FontWeight.w700,
-                                              spacing: 1.3,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          glyph('chevron-right', 16, muted),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  action(
-                                    'shuffle',
-                                    'Shuffle',
-                                    session.queue.length - session.index > 2
-                                        ? session.shuffle
-                                        : null,
-                                    size: 18,
-                                    color: muted,
-                                  ),
-                                ],
-                              ),
-                              if (next != null && !tiny)
-                                InkWell(
-                                  onTap: openQueue,
-                                  child: SizedBox(
-                                    height: 54,
-                                    child: Row(
-                                      children: [
-                                        art(session, next, 43),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: meta(
-                                            next.title,
-                                            next.artist,
-                                            size: 15,
-                                          ),
-                                        ),
-                                        if (next.duration > Duration.zero)
-                                          Text(
-                                            clock(next.duration),
-                                            style: type(12, color: muted),
-                                          ),
-                                        const SizedBox(width: 14),
-                                        glyph('list-music', 20, muted),
-                                      ],
-                                    ),
-                                  ),
+                              const SizedBox(height: 3),
+                              InkWell(
+                                onTap: onArtistTap == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(ctx).pop();
+                                        onArtistTap!(t.artist);
+                                      },
+                                child: Text(
+                                  t.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: type(14.5, color: muted),
                                 ),
+                              ),
                             ],
                           ),
-                        if (t == null) const SizedBox(height: 48),
+                        ),
+                        const SizedBox(width: 12),
+                        Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: hairline),
+                          ),
+                          child: action(
+                            'ellipsis',
+                            'More',
+                            more,
+                            size: 20,
+                            color: ink,
+                            width: 42,
+                          ),
+                        ),
                       ],
+                    ),
+                    const SizedBox(height: 22),
+                    RepaintBoundary(
+                      child: SeekBar(session, key: ValueKey(t.id)),
+                    ),
+                    const SizedBox(height: 18),
+                    // 5-button transport row: [Boost / Shuffle] · Prev · Play/Pause · Next · Loop
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _ContextLeftButton(session: session, track: t),
+                        skip(session, previous: true),
+                        PlayButton(session, large: true, size: 62),
+                        skip(session),
+                        _LoopButton(session: session),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Main Flow Command Deck (Monolith 0px Swiss Grid):
+/// - Top row: 50/50 side-by-side squares ([Cover Art] | [Mode / Seed Source])
+/// - Track title & clickable artist + Like / More
+/// - Compact player row ([Boost/Shuffle] · Prev · Play · Next · inline Waveform)
+/// - Live scrollable Queue + History with 3-bar EqualizerBars on active track.
+class FlowDeck extends StatelessWidget {
+  final Session session;
+  final ScrollController queueScroll;
+  final VoidCallback openNowPlaying;
+  final VoidCallback openSettings;
+  final VoidCallback selectMode;
+  final VoidCallback selectSource;
+  final VoidCallback locateCurrent;
+  final void Function(Track track, {int? queueIndex}) more;
+  final ValueChanged<String>? onArtistTap;
+
+  const FlowDeck(
+    this.session, {
+    super.key,
+    required this.queueScroll,
+    required this.openNowPlaying,
+    required this.openSettings,
+    required this.selectMode,
+    required this.selectSource,
+    required this.locateCurrent,
+    required this.more,
+    this.onArtistTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = session.current;
+    final hasLiveVibe = session.liveVibe?['active'] == true;
+    final modeTuple = modes[session.mode] ?? modes['mix']!;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Top minimal brand bar
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+          child: Row(
+            children: [
+              glyph('brand', 26),
+              const SizedBox(width: 7),
+              Text(
+                'Muse',
+                style: type(20, weight: FontWeight.w800, spacing: -1.0),
+              ),
+              const Spacer(),
+              if (hasLiveVibe) ...[
+                Flexible(child: LiveVibeChip(session)),
+                const SizedBox(width: 6),
+              ],
+              action('settings', 'Settings', openSettings, size: 19),
+            ],
+          ),
+        ),
+        if (t == null)
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    glyph('brand', 88),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Nothing playing yet',
+                      style: type(21, weight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: session.preparing ? null : session.startFlow,
+                      child: Text('Start ${session.modeName}'),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: selectMode,
+                          child: Text('Mode: ${session.modeName}'),
+                        ),
+                        TextButton(
+                          onPressed: selectSource,
+                          child: Text('Source: ${session.sourceName}'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else ...[
+          // Top two side-by-side 50/50 squares (Monolith 0px Swiss grid)
+          LayoutBuilder(
+            builder: (_, bounds) {
+              final padX = 14.0;
+              final sq = ((bounds.maxWidth - padX * 2 - 1) / 2).clamp(
+                120.0,
+                195.0,
+              );
+              return Padding(
+                padding: EdgeInsets.symmetric(horizontal: padX),
+                child: Container(
+                  height: sq,
+                  decoration: BoxDecoration(
+                    color: surface,
+                    border: Border.all(color: hairline),
+                  ),
+                  child: Row(
+                    children: [
+                      // Left square: Swipeable cover art -> tap opens full Now Playing
+                      SizedBox(
+                        width: sq,
+                        height: sq,
+                        child: _QueuePager(
+                          session: session,
+                          itemBuilder: (_, track) => InkWell(
+                            onTap: openNowPlaying,
+                            child: art(session, track, sq, radius: 0),
+                          ),
+                        ),
+                      ),
+                      Container(width: 1, height: sq, color: hairline),
+                      // Right square: split vertically 50/50 -> Mode (top) + Seed Source (bottom)
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: selectMode,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 8,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Flexible(
+                                            child: line(
+                                              'MODE',
+                                              type(
+                                                10,
+                                                color: muted,
+                                                weight: FontWeight.w700,
+                                                spacing: 1.1,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            color: accent,
+                                          ),
+                                        ],
+                                      ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                line(
+                                                  session.modeName,
+                                                  type(
+                                                    15,
+                                                    weight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                line(
+                                                  modeTuple.$2,
+                                                  type(10.5, color: muted),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          glyph(modeTuple.$3, 15, muted),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Container(height: 1, color: hairline),
+                            Expanded(
+                              child: InkWell(
+                                onTap: selectSource,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 8,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Flexible(
+                                            child: line(
+                                              'SEED SOURCE',
+                                              type(
+                                                10,
+                                                color: muted,
+                                                weight: FontWeight.w700,
+                                                spacing: 1.1,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          glyph('chevron-down', 13, muted),
+                                        ],
+                                      ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: line(
+                                              session.sourceName,
+                                              type(14, weight: FontWeight.w700),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          glyph('radio', 15, muted),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          // Track title + artist + like + more
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 6, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        onTap: openNowPlaying,
+                        child: line(
+                          t.title,
+                          type(18, weight: FontWeight.w800, spacing: -0.6),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      InkWell(
+                        onTap: onArtistTap == null
+                            ? openNowPlaying
+                            : () => onArtistTap!(t.artist),
+                        child: line(
+                          t.album.isNotEmpty
+                              ? '${t.artist} · ${t.album}'
+                              : t.artist,
+                          type(13, color: muted),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                heart(session, t, size: 19, width: 38),
+                action(
+                  'ellipsis',
+                  'More',
+                  () => more(t),
+                  size: 19,
+                  color: muted,
+                  width: 38,
+                ),
+              ],
+            ),
+          ),
+          // Compact player controls + inline waveform
+          Container(
+            margin: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
+              color: surface,
+              border: Border.all(color: hairline),
+            ),
+            child: Row(
+              children: [
+                _ContextLeftButton(session: session, track: t, compact: true),
+                skip(session, previous: true, compact: true),
+                PlayButton(session, large: true, size: 38),
+                skip(session, compact: true),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: RepaintBoundary(
+                    child: SeekBar(
+                      session,
+                      key: ValueKey('compact-${t.id}'),
+                      compact: true,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-        );
-      },
+          // Live Queue header
+          Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: hairline),
+                bottom: BorderSide(color: hairline),
+              ),
+            ),
+            child: Row(
+              children: [
+                glyph('list-music', 13, muted),
+                const SizedBox(width: 6),
+                Text(
+                  'QUEUE · ${session.queue.length}',
+                  style: type(
+                    11,
+                    color: muted,
+                    weight: FontWeight.w700,
+                    spacing: 1.1,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: locateCurrent,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      'TO CURRENT',
+                      style: type(
+                        10.5,
+                        color: accent,
+                        weight: FontWeight.w700,
+                        spacing: 0.9,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Scrollable Queue + History (current track right under player)
+          Expanded(
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              controller: queueScroll,
+              itemCount: session.queue.length,
+              itemBuilder: (_, i) {
+                final e = session.queue[i];
+                final isPast = i < session.index;
+                final isCur = i == session.index;
+                return Column(
+                  children: [
+                    if (i == 0 || e.from != session.queue[i - 1].from)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: divider(e.from),
+                      ),
+                    Opacity(
+                      opacity: isPast ? 0.56 : 1.0,
+                      child: TrackRow(
+                        session: session,
+                        track: e.track,
+                        play: () => session.jump(i),
+                        more: () => more(e.track, queueIndex: i),
+                        active: isCur,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
 class SeekBar extends StatefulWidget {
   final Session session;
-  const SeekBar(this.session, {super.key});
+  final bool compact;
+  const SeekBar(this.session, {super.key, this.compact = false});
   @override
   State<SeekBar> createState() => _SeekBarState();
 }
@@ -654,6 +1051,7 @@ class _SeekBarState extends State<SeekBar> {
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
+    final barHeight = widget.compact ? 26.0 : 44.0;
     return RepaintBoundary(
       child: StreamBuilder<Duration>(
         stream: s.player.positionStream,
@@ -662,6 +1060,7 @@ class _SeekBarState extends State<SeekBar> {
           final end = s.duration;
           final enabled = end > Duration.zero && !s.preparing;
           return Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               LayoutBuilder(
                 builder: (_, bounds) {
@@ -692,23 +1091,30 @@ class _SeekBarState extends State<SeekBar> {
                         setState(() => drag = null);
                       },
                       child: CustomPaint(
-                        size: Size(bounds.maxWidth, 48),
+                        size: Size(bounds.maxWidth, barHeight),
                         painter: _Wave(
                           s.current!.id,
                           (at.inMilliseconds / math.max(1, end.inMilliseconds))
                               .clamp(0, 1),
+                          compact: widget.compact,
                         ),
                       ),
                     ),
                   );
                 },
               ),
-              const SizedBox(height: 5),
+              SizedBox(height: widget.compact ? 2 : 5),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(clock(at), style: type(12, color: muted)),
-                  Text(clock(end), style: type(12, color: muted)),
+                  Text(
+                    clock(at),
+                    style: type(widget.compact ? 10 : 12, color: muted),
+                  ),
+                  Text(
+                    clock(end),
+                    style: type(widget.compact ? 10 : 12, color: muted),
+                  ),
                 ],
               ),
             ],
@@ -719,33 +1125,37 @@ class _SeekBarState extends State<SeekBar> {
   }
 }
 
-// Decorative waveform, with the playhead driven by just_audio.
+// Sharp rectangular Monolith waveform, with the playhead driven by just_audio.
 class _Wave extends CustomPainter {
   final int id;
   final double played;
-  _Wave(this.id, this.played);
+  final bool compact;
+  _Wave(this.id, this.played, {this.compact = false});
   @override
   void paint(Canvas canvas, Size size) {
     final pen = Paint()
-      ..strokeWidth = 2.1
-      ..strokeCap = StrokeCap.round;
+      ..strokeWidth = compact ? 1.8 : 2.1
+      ..strokeCap = StrokeCap.butt;
+    final mid = size.height / 2;
+    final maxAmp = mid - 3;
     final cursor = size.width * played;
-    final count = (size.width / 3.8).round();
+    final count = (size.width / (compact ? 4.2 : 3.8)).round().clamp(12, 120);
     for (int i = 0; i < count; i++) {
       final x = (i + .5) * size.width / count;
       final k = i + 5 * id;
-      final h =
-          2 +
-          (math.sin(k * .18) * 11 + math.cos(k * .51) * 6).abs() *
-              (.53 + .6 * math.pow(math.sin(k * 19), 2));
-      pen.color = x < cursor ? ink : Colors.white30;
-      canvas.drawLine(Offset(x, 24 - h), Offset(x, 24 + h), pen);
+      final normH =
+          (math.sin(k * .18) * 0.58 + math.cos(k * .51) * 0.32).abs() *
+          (.53 + .55 * math.pow(math.sin(k * 19), 2));
+      final h = 2.0 + normH.clamp(0.0, 1.0) * maxAmp;
+      pen.color = x < cursor ? ink : Colors.white24;
+      canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), pen);
     }
     pen.color = accent;
-    canvas.drawLine(Offset(cursor, 4), Offset(cursor, 46), pen);
-    canvas.drawCircle(Offset(cursor, 4), 3.6, pen);
+    pen.strokeWidth = 2.0;
+    canvas.drawLine(Offset(cursor, 2), Offset(cursor, size.height - 2), pen);
   }
 
   @override
-  bool shouldRepaint(_Wave old) => played != old.played || id != old.id;
+  bool shouldRepaint(_Wave old) =>
+      played != old.played || id != old.id || compact != old.compact;
 }

@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from heapq import nlargest
 
+from muse.neural_seq import score_neural_sequence
 from muse.recsys_v2 import (
     MOOD_AXES,
     ContextualBandit,
@@ -444,17 +445,25 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None, pre
     if c["auto"]:
         score_weights["graph"] = 0.72
         score_weights["cluster"] = 0.58
+        score_weights["neural"] = 0.66
         if steering.active:
             score_weights["session"] = round(score_weights["session"] * (1.0 + 1.8 * steering.strength), 5)
     else:
         score_weights["graph"] = round(0.5 * (weights["related"] + weights["lists"]), 5)
         score_weights["cluster"] = round(0.5 * (weights["sound"] + weights["lists"]), 5)
+        score_weights["neural"] = round(0.85 * weights["session"], 5)
         if steering.active:
             score_weights["session"] = round(score_weights["session"] * (1.0 + 1.5 * steering.strength), 5)
     if preset_active:
         score_weights["mood"] = round(max(1.85, score_weights.get("mood", 0.55) * 2.6), 5)
         if preset_vector:
             score_weights["sound"] = round(max(1.6, score_weights.get("sound", 0.7) * 2.0), 5)
+
+    neural_scores = (
+        score_neural_sequence(db, tail, ctx_explicit, now=now)
+        if score_weights.get("neural", 0.0) > 0.0
+        else {}
+    )
 
     # Contextual Bandit (Thompson Sampling) when exploring in auto mode
     bandit = None
@@ -601,6 +610,10 @@ def rank(db, c, playable, excluded, tail, context, count, learned, now=None, pre
                 sim = distances.get(j)
                 delta += 0.45 * v * (1 if a == tracks[j][0] else (sim - 0.4 if sim is not None else 0))
             f["session"] = 0.5 + 0.5 * math.tanh(delta)
+
+        n_score = neural_scores.get(i)
+        if n_score is not None:
+            f["neural"] = n_score
 
         # Fix mood=0.35 bug: only include mood when at least one target attribute exists on track.
         opts = [1 - abs(c[k] - m[k]) for k in targets if k in m]

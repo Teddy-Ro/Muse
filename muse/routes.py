@@ -9,7 +9,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from engine import norm
 
-from .matching import Download, Stream, YtDlpAsset
+from .matching import Download, Hit, Recording, Stream, Video, YtDlpAsset
 from .network import HEADERS, ProviderError, Throttled
 from .providers import DOWNLOAD_PROVIDERS
 from .stream import (
@@ -84,6 +84,103 @@ def _merge_global_results(queue, query: str) -> list[tuple[str, object]]:
     return [merged[k] for k in order[:25]]
 
 
+def _collect_all_versions(queue, query: str) -> list[tuple[str, object]]:
+    """Return distinct candidate versions across all enabled sources without collapsing identical artist+title."""
+    targets = _search_priority(queue.enabled())
+    if not targets:
+        return []
+
+    def run_one(name: str):
+        try:
+            return name, list(queue.catalogue.search(name, query))[:12]
+        except (ProviderError, Throttled):
+            return name, []
+
+    per_source: dict[str, list] = {}
+    with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        for name, hits in pool.map(run_one, targets):
+            per_source[name] = hits
+
+    out: list[tuple[str, object]] = []
+    seen_refs: set[tuple[str, str]] = set()
+    max_len = max((len(v) for v in per_source.values()), default=0)
+    for idx in range(max_len):
+        for name in targets:
+            items = per_source.get(name, ())
+            if idx >= len(items):
+                continue
+            hit = items[idx]
+            ref_key = (name, str(hit.ref))
+            if ref_key in seen_refs:
+                continue
+            seen_refs.add(ref_key)
+            out.append((name, hit))
+            if len(out) >= 30:
+                return out
+    return out
+
+
+def _asset_hint(asset) -> dict | None:
+    if isinstance(asset, YtDlpAsset):
+        return {"kind": "ytdlp", "url": asset.url, "cover_url": asset.cover_url}
+    if isinstance(asset, Video):
+        return {"kind": "ytdlp", "url": f"https://music.youtube.com/watch?v={asset.video_id}", "cover_url": ""}
+    if isinstance(asset, Stream):
+        return {"kind": "stream", "url": asset.url, "share": asset.share}
+    if isinstance(asset, Download):
+        return {"kind": "download", "url": asset.url, "suffix": asset.suffix, "params": asset.params}
+    return None
+
+
+def _unpack_selection(raw_token: str):
+    payload = selection().loads(str(raw_token), max_age=3600)
+    if isinstance(payload, list) and len(payload) == 5:
+        src, query, ref, song, hint = payload
+        return src, query, ref, song, hint
+    src, query, ref, song = payload
+    return src, query, ref, song, None
+
+
+def _reconstruct_hit(source: str, ref: str, song_dict: dict, hint: dict | None, *, for_audio: bool = False):
+    rec = Recording(
+        artist=str(song_dict.get("artist") or ""),
+        title=str(song_dict.get("title") or ""),
+        duration=int(song_dict.get("duration") or 0),
+        album=str(song_dict.get("album") or ""),
+        cover_url=str(song_dict.get("cover_url") or ""),
+    )
+    if isinstance(hint, dict):
+        kind = hint.get("kind")
+        if kind == "ytdlp" and hint.get("url"):
+            return Hit(rec, ref, YtDlpAsset(str(hint["url"]), str(hint.get("cover_url") or rec.cover_url)))
+        if kind == "stream" and hint.get("url"):
+            return Hit(rec, ref, Stream(str(hint["url"]), str(hint.get("share") or "")))
+        if kind == "download" and hint.get("url"):
+            return Hit(rec, ref, Download(str(hint["url"]), str(hint.get("suffix") or ".mp3"), hint.get("params")))
+    if source in ("ytmusic", "ytsearch", "youtube") and ref and len(ref) == 11:
+        url = f"https://music.youtube.com/watch?v={ref}"
+        return Hit(rec, ref, YtDlpAsset(url, rec.cover_url) if for_audio else Video(ref))
+    if source == "soundcloud" and ref.startswith("https://"):
+        return Hit(rec, ref, YtDlpAsset(ref, rec.cover_url))
+    return None
+
+
+def _resolve_hit(queue, source: str, query: str, ref: str, song_dict: dict, hint: dict | None, *, for_audio: bool = False):
+    hit = None
+    if source in queue.enabled():
+        try:
+            hits = queue.catalogue.search(source, query)
+            hit = next((h for h in hits if h.ref == ref), None)
+        except (ProviderError, Throttled):
+            hit = None
+    if hit is not None and for_audio and isinstance(hit.asset, Video):
+        rec = hit.song
+        return Hit(rec, hit.ref, YtDlpAsset(f"https://music.youtube.com/watch?v={hit.asset.video_id}", rec.cover_url))
+    if hit is not None:
+        return hit
+    return _reconstruct_hit(source, ref, song_dict, hint, for_audio=for_audio)
+
+
 def source_routes(jobs, public, body):
     api = Blueprint("sources", __name__, url_prefix="/api/sources")
 
@@ -93,22 +190,23 @@ def source_routes(jobs, public, body):
         data = body()
         source = str(data.get("source") or "all")
         query = str(data.get("query") or "").strip()[:600]
+        dedup = bool(data.get("dedup", True))
         if not query:
             raise ValueError("Введи название")
         if source == "all":
             if not queue.enabled():
                 raise ValueError("Разреши хотя бы один источник в настройках")
-            pairs = _merge_global_results(queue, query)
+            pairs = _merge_global_results(queue, query) if dedup else _collect_all_versions(queue, query)
         else:
             if source not in queue.enabled():
                 raise ValueError("Введи название и разреши источник в настройках")
-            pairs = [(source, hit) for hit in queue.catalogue.search(source, query)[:20]]
+            pairs = [(source, hit) for hit in queue.catalogue.search(source, query)[:25]]
 
         song_dicts = [asdict(hit.song) for _, hit in pairs]
         lib_map = _lookup_in_library(queue.db, song_dicts)
         rows = []
         for (src, hit), song in zip(pairs, song_dicts, strict=False):
-            token = selection().dumps([src, query, hit.ref, song])
+            token = selection().dumps([src, query, hit.ref, song, _asset_hint(hit.asset)])
             key = norm(song["artist"]) + "\n" + norm(song["title"])
             entry = lib_map.get(key)
             rows.append(
@@ -125,7 +223,7 @@ def source_routes(jobs, public, body):
     @api.post("/add")
     def add():
         try:
-            source, query, ref, song = selection().loads(str(body()["token"]), max_age=1800)
+            source, query, ref, song, _hint = _unpack_selection(body()["token"])
         except BadSignature:
             raise ValueError("Обнови результаты поиска") from None
         tid, count = jobs().add_selection(source, query, ref, song)
@@ -135,7 +233,7 @@ def source_routes(jobs, public, body):
     def like_search_hit():
         data = body()
         try:
-            source, query, ref, song = selection().loads(str(data["token"]), max_age=1800)
+            source, query, ref, song, _hint = _unpack_selection(data["token"])
         except BadSignature:
             raise ValueError("Обнови результаты поиска") from None
         queue = jobs()
@@ -146,20 +244,16 @@ def source_routes(jobs, public, body):
     @api.post("/play")
     def play_search_hit():
         try:
-            source, query, ref, song = selection().loads(str(body()["token"]), max_age=1800)
+            source, query, ref, song, hint = _unpack_selection(body()["token"])
         except BadSignature:
             raise ValueError("Обнови результаты поиска") from None
         queue = jobs()
         tid = queue.upsert_hit(source, song)
         preferred = None
-        if source in DOWNLOAD_PROVIDERS:
-            try:
-                hits = queue.catalogue.search(source, query)
-                hit = next((h for h in hits if h.ref == ref), None)
-                if hit is not None:
-                    preferred = (source, hit)
-            except (ProviderError, Throttled):
-                preferred = None
+        hit = _resolve_hit(queue, source, query, ref, song, hint, for_audio=True)
+        dl_src = "ytmusic" if source == "youtube" and isinstance(hit.asset if hit else None, YtDlpAsset) else source
+        if hit is not None and (dl_src in DOWNLOAD_PROVIDERS or isinstance(hit.asset, YtDlpAsset)):
+            preferred = (dl_src, hit)
         ready, is_streaming = queue.ensure_stream(tid, preferred=preferred, wait_complete=False)
         row = queue.db.execute("select * from tracks where id=?", (tid,)).fetchone()
         return jsonify(id=tid, ready=ready, streaming=is_streaming, track=public(row))
@@ -170,17 +264,13 @@ def source_routes(jobs, public, body):
         if not token:
             raise ValueError("Обнови результаты поиска")
         try:
-            source, query, ref, _song = selection().loads(token, max_age=1800)
+            source, query, ref, song, hint = _unpack_selection(token)
         except BadSignature:
             raise ValueError("Обнови результаты поиска") from None
         queue = jobs()
         if source not in queue.enabled():
             raise ValueError("Разреши этот источник в настройках")
-        try:
-            hits = queue.catalogue.search(source, query)
-        except (ProviderError, Throttled) as exc:
-            raise ValueError(str(exc)) from None
-        hit = next((h for h in hits if h.ref == ref), None)
+        hit = _resolve_hit(queue, source, query, ref, song, hint, for_audio=True)
         if hit is None:
             abort(404)
 
@@ -261,13 +351,16 @@ def source_routes(jobs, public, body):
         if type(tid) is not int or tid <= 0:
             raise ValueError("Укажи трек")
         try:
-            source, query, ref, song = selection().loads(str(data["token"]), max_age=1800)
+            source, query, ref, song, hint = _unpack_selection(data["token"])
         except BadSignature:
             raise ValueError("Обнови результаты поиска") from None
         queue = jobs()
         if not queue.db.execute("select 1 from tracks where id=?", (tid,)).fetchone():
             abort(404)
-        tid, ready, is_streaming = queue.replace_version(tid, source, query, ref, song)
+        fallback_hit = _resolve_hit(queue, source, query, ref, song, hint, for_audio=True)
+        tid, ready, is_streaming = queue.replace_version(
+            tid, source, query, ref, song, fallback_hit=fallback_hit
+        )
         queued = int(
             bool(
                 queue.db.execute(

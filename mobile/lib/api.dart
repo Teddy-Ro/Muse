@@ -35,6 +35,7 @@ class Track {
   final Duration duration;
   final String album, genre;
   final int? year;
+  final int? version;
   final double? energy, valence;
   final Json? why;
   final Json? features;
@@ -59,6 +60,7 @@ class Track {
       album = row['meta']?['album']?.toString() ?? '',
       genre = row['meta']?['genre']?.toString() ?? '',
       year = _asInt(row['meta']?['year']),
+      version = _asInt(row['meta']?['v']),
       energy = _asDouble(row['meta']?['energy']),
       valence = _asDouble(row['meta']?['valence']),
       why = _asJson(row['why']),
@@ -87,89 +89,6 @@ class Track {
           .map((e) => Map<String, dynamic>.from(e))
           .map(Track.new)
           .toList();
-}
-
-class MapNode {
-  final Track track;
-  final double x;
-  final double y;
-  final bool pinned;
-  final int? clusterId;
-  final String region;
-
-  const MapNode({
-    required this.track,
-    required this.x,
-    required this.y,
-    this.pinned = false,
-    this.clusterId,
-    this.region = '',
-  });
-
-  factory MapNode.fromJson(Json row) {
-    final trackJson = _asJson(row['track']) ?? Map<String, dynamic>.from(row);
-    if (trackJson['why'] == null && row['why'] is Map) {
-      trackJson['why'] = Map<String, dynamic>.from(row['why'] as Map);
-    }
-    return MapNode(
-      track: Track(trackJson),
-      x: _asDouble(row['x']) ?? 0.0,
-      y: _asDouble(row['y']) ?? 0.0,
-      pinned: row['pinned'] == true,
-      clusterId: _asInt(row['cluster_id'] ?? row['clusterId']),
-      region: row['region']?.toString() ?? '',
-    );
-  }
-
-  Json toPinnedJson() => {'id': track.id, 'x': x, 'y': y};
-}
-
-class MapRegion {
-  final String name;
-  final double x;
-  final double y;
-  final int? clusterId;
-
-  const MapRegion({
-    required this.name,
-    required this.x,
-    required this.y,
-    this.clusterId,
-  });
-
-  factory MapRegion.fromJson(Json row) => MapRegion(
-    name: row['name']?.toString() ?? '',
-    x: _asDouble(row['x']) ?? 0.0,
-    y: _asDouble(row['y']) ?? 0.0,
-    clusterId: _asInt(row['cluster_id'] ?? row['clusterId']),
-  );
-}
-
-class WaveMapResult {
-  final List<MapNode> nodes;
-  final List<MapRegion> regions;
-  final String mode;
-  final Json? vibe;
-
-  const WaveMapResult({
-    required this.nodes,
-    required this.regions,
-    required this.mode,
-    this.vibe,
-  });
-
-  factory WaveMapResult.fromJson(Json data) => WaveMapResult(
-    nodes: [
-      for (final item in (data['nodes'] as List?) ?? const [])
-        if (item is Map) MapNode.fromJson(Map<String, dynamic>.from(item)),
-    ],
-    regions: [
-      for (final item in (data['regions'] as List?) ?? const [])
-        if (item is Map) MapRegion.fromJson(Map<String, dynamic>.from(item)),
-    ],
-    mode: data['mode']?.toString() ?? 'mix',
-    vibe: _asJson(data['vibe']),
-  );
 }
 
 class SearchHit {
@@ -222,8 +141,16 @@ class SearchHit {
 class MuseApi {
   final Uri base;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final void Function(String?)? onSessionChanged;
   String? _session;
-  MuseApi(String address) : base = parseServer(address);
+  MuseApi(String address, {String? initialSession, this.onSessionChanged})
+    : base = parseServer(address),
+      _session =
+          (initialSession != null && initialSession.trim().isNotEmpty)
+          ? initialSession.trim()
+          : null;
+
+  String? get sessionCookie => _session;
 
   static Uri parseServer(String address) {
     final uri = Uri.tryParse(address.trim());
@@ -244,6 +171,10 @@ class MuseApi {
   Map<String, String> get headers => {'Cookie': ?_session};
 
   Uri url(String path) => base.resolve('/api/$path');
+
+  Uri playUrl(Track track) => track.version != null
+      ? base.resolve('/api/play/${track.id}?v=${track.version}')
+      : url('play/${track.id}');
 
   Uri previewUrl(String token) => base.resolve(
     '/api/sources/preview?${Uri(queryParameters: {'token': token}).query}',
@@ -292,7 +223,13 @@ class MuseApi {
       );
     }
     for (final cookie in res.cookies) {
-      if (cookie.name == 'session') _session = 'session=${cookie.value}';
+      if (cookie.name == 'session') {
+        final next = cookie.value.isEmpty ? null : 'session=${cookie.value}';
+        if (next != _session) {
+          _session = next;
+          onSessionChanged?.call(_session);
+        }
+      }
     }
     return jsonDecode(data) as Json;
   }
@@ -301,6 +238,17 @@ class MuseApi {
     await request('login', {'password': password});
     if (_session == null) {
       throw const MuseError('Server did not return a session.');
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      await request('logout', {});
+    } catch (_) {
+      // Ignore network/auth failure on sign-out.
+    } finally {
+      _session = null;
+      onSessionChanged?.call(null);
     }
   }
 
@@ -353,31 +301,6 @@ class MuseApi {
     'presetVector': ?presetVector,
   });
 
-  Future<WaveMapResult> waveMap(
-    Json config, {
-    int? currentId,
-    List<MapNode> pinned = const [],
-    List<int> exclude = const [],
-    List<int> tail = const [],
-    List<List<num>> context = const [],
-    int artistLimit = 2,
-    bool onDemand = true,
-    List<double>? presetVector,
-  }) async => WaveMapResult.fromJson(
-    await request('map/wave', {
-      'cfg': config,
-      'audio': true,
-      'onDemand': onDemand,
-      'currentId': ?currentId,
-      'pinned': [for (final p in pinned) p.toPinnedJson()],
-      if (exclude.isNotEmpty) 'exclude': exclude,
-      if (tail.isNotEmpty) 'tail': tail,
-      if (context.isNotEmpty) 'context': context,
-      'artistLimit': artistLimit,
-      'presetVector': ?presetVector,
-    }),
-  );
-
   Future<List<Json>> vibes() async =>
       (((await request('vibes'))['vibes'] as List?) ?? const [])
           .whereType<Map>()
@@ -413,10 +336,12 @@ class MuseApi {
   Future<List<SearchHit>> searchSources(
     String query, {
     String source = 'all',
+    bool dedup = true,
   }) async =>
       (((await request('sources/search', {
                     'query': query,
                     'source': source,
+                    if (!dedup) 'dedup': false,
                   }))['rows']
                   as List?) ??
               const [])

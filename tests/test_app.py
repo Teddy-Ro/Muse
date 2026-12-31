@@ -45,6 +45,14 @@ class TestApp(unittest.TestCase):
             self.assertEqual(self.client.get("/api/state").status_code, 401)
             self.post("login", password="пароль")
             self.assertEqual(self.client.get("/api/state").status_code, 200)
+            # Persistent secret.key written in DATA survives initialize() re-runs
+            key_file = app.DATA / "secret.key"
+            self.assertTrue(key_file.is_file())
+            saved_key = key_file.read_text(encoding="utf-8").strip()
+            self.assertGreaterEqual(len(saved_key), 32)
+            app.initialize()
+            self.assertEqual(app.app.config["SECRET_KEY"], saved_key)
+            self.assertEqual(self.client.get("/api/state").status_code, 200)
             self.post("logout")
             self.assertEqual(self.client.get("/api/state").status_code, 401)
 

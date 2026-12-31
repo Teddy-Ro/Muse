@@ -1,7 +1,7 @@
 name: muse_mobile
 description: Mobile player for a personal Muse server.
 publish_to: none
-version: 0.2.0+2
+version: 0.3.0+3
 environment:
   sdk: ^3.10.0
 dependencies:

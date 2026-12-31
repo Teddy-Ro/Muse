@@ -37,7 +37,7 @@ class _CatalogState extends State<Catalog> {
   bool get history => widget.page == 'History';
   bool get isSearchPage => !library && !history;
 
-  int tab = 1, revision = 0, offset = 0;
+  int tab = 0, revision = 0, offset = 0;
   String query = '';
   Json? group;
   bool liked = false, loading = false, more = false, onlineMode = false;
@@ -235,11 +235,9 @@ class _CatalogState extends State<Catalog> {
   Widget searchScopeToggle() => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: Container(
-      height: 38,
-      padding: const EdgeInsets.all(3),
+      height: 36,
       decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(10),
+        color: surface,
         border: Border.all(color: hairline),
       ),
       child: Row(
@@ -247,20 +245,19 @@ class _CatalogState extends State<Catalog> {
           for (final (label, online) in [('Library', false), ('Online', true)])
             Expanded(
               child: InkWell(
-                borderRadius: BorderRadius.circular(8),
                 onTap: () => switchSearchScope(online),
                 child: Container(
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: onlineMode == online ? accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    label,
+                    label.toUpperCase(),
                     style: type(
-                      13,
+                      12,
                       color: onlineMode == online ? ink : muted,
                       weight: FontWeight.w700,
+                      spacing: 0.9,
                     ),
                   ),
                 ),
@@ -476,26 +473,225 @@ class _CatalogState extends State<Catalog> {
             child: LayoutBuilder(
               builder: (_, b) {
                 if (tab == 0) {
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: panel,
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Center(
-                      child: glyph(
-                        item['id'] == -1 ? 'heart' : 'list-music',
-                        42,
-                        item['id'] == -1 ? accent : muted,
-                      ),
-                    ),
+                  final rawCovers = (item['covers'] as List?) ?? const [];
+                  final covers = [
+                    for (final c in rawCovers) c?.toString(),
+                  ];
+                  return PlaylistMosaicCover(
+                    api: session.api,
+                    covers: covers,
+                    size: b.maxWidth,
+                    isFavorites: item['id'] == -1,
                   );
                 }
-                return cover(session.api, item['cover'], b.maxWidth);
+                return Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: hairline),
+                  ),
+                  child: cover(session.api, item['cover'], b.maxWidth, radius: 0),
+                );
               },
             ),
           ),
           const SizedBox(height: 6),
-          meta(item['name'], subtitle, size: 15),
+          meta(item['name'], subtitle, size: 14.5),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailHeader(List<Entry> visible) {
+    final g = group!;
+    final isArtist = tab == 2;
+    final isPlaylist = tab == 0;
+    final rawCovers = (g['covers'] as List?) ?? const [];
+    final plCovers = [for (final c in rawCovers) c?.toString()];
+    final firstTrackCover = visible
+        .where((e) => e.track.cover)
+        .map((e) => '/api/cover/${e.track.id}')
+        .firstOrNull;
+    final coverPath = g['cover']?.toString() ?? firstTrackCover;
+
+    Future<void> playAll({bool shuffled = false}) async {
+      if (visible.isEmpty) return;
+      final list = List<Entry>.of(visible);
+      if (shuffled) list.shuffle();
+      if (await session.play(list, 0) && mounted) {
+        widget.listen();
+      }
+    }
+
+    if (isArtist) {
+      // Editorial Artist Header: Metadata + Bold Name left, Square Portrait right, [Play | Flow | Shuffle]
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ARTIST',
+                        style: type(
+                          10.5,
+                          color: accent,
+                          weight: FontWeight.w700,
+                          spacing: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        g['name']?.toString() ?? '',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(24, weight: FontWeight.w800, spacing: -0.9),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${visible.length} tracks in library',
+                        style: type(12.5, color: muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  decoration: BoxDecoration(border: Border.all(color: hairline)),
+                  child: cover(session.api, coverPath, 96, radius: 0),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: visible.isEmpty ? null : () => playAll(),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                    label: const Text('Play'),
+                  ),
+                ),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await session.startFromArtist(g['name'].toString());
+                      if (mounted && session.current != null) widget.listen();
+                    },
+                    icon: glyph('radio', 15, ink),
+                    label: const Text('Flow'),
+                  ),
+                ),
+                SizedBox(
+                  width: 44,
+                  height: 40,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: visible.isEmpty
+                        ? null
+                        : () => playAll(shuffled: true),
+                    child: glyph('shuffle', 16, ink),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Album / Playlist Detail Hero Header: [Square Cover | Kicker + Title + Subtitle] + [Play | Shuffle]
+    final kicker = isPlaylist
+        ? 'PLAYLIST · ${visible.length} TRACKS'
+        : 'ALBUM · ${visible.length} SONGS${(g['year']?.toString().isNotEmpty ?? false) ? ' · ${g['year']}' : ''}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              isPlaylist
+                  ? PlaylistMosaicCover(
+                      api: session.api,
+                      covers: plCovers.isNotEmpty
+                          ? plCovers
+                          : [
+                              for (final e in visible.where((x) => x.track.cover).take(4))
+                                '/api/cover/${e.track.id}',
+                            ],
+                      size: 108,
+                      isFavorites: g['id'] == -1,
+                    )
+                  : Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: hairline),
+                      ),
+                      child: cover(session.api, coverPath, 108, radius: 0),
+                    ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      kicker,
+                      style: type(
+                        10.5,
+                        color: muted,
+                        weight: FontWeight.w700,
+                        spacing: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      g['name']?.toString() ?? '',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(21, weight: FontWeight.w800, spacing: -0.7),
+                    ),
+                    if (!isPlaylist && (g['artist']?.toString().isNotEmpty ?? false)) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        g['artist'].toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(13.5, color: muted),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: visible.isEmpty ? null : () => playAll(),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                  label: const Text('Play'),
+                ),
+              ),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: visible.isEmpty
+                      ? null
+                      : () => playAll(shuffled: true),
+                  icon: glyph('shuffle', 15, ink),
+                  label: const Text('Shuffle'),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -524,6 +720,7 @@ class _CatalogState extends State<Catalog> {
         : grid
         ? cards.isEmpty
         : visible.isEmpty;
+    final cardCaptionExtent = MediaQuery.textScalerOf(context).scale(40) + 6;
     return PopScope(
       canPop: group == null,
       onPopInvokedWithResult: (popped, _) {
@@ -555,6 +752,8 @@ class _CatalogState extends State<Catalog> {
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 slivers: [
+                  if (group != null && !isOnline && !grid)
+                    SliverToBoxAdapter(child: _detailHeader(visible)),
                   if (isOnline)
                     SliverList.builder(
                       itemCount: hits.length,
@@ -575,10 +774,7 @@ class _CatalogState extends State<Catalog> {
                                   crossAxisSpacing: 16,
                                   mainAxisExtent:
                                       (width - 16 * (columns - 1)) / columns +
-                                      MediaQuery.textScalerOf(
-                                        context,
-                                      ).scale(40) +
-                                      6,
+                                      cardCaptionExtent,
                                 ),
                             itemCount: cards.length,
                             itemBuilder: (_, i) => card(cards[i]),
@@ -604,6 +800,7 @@ class _CatalogState extends State<Catalog> {
                             TrackRow(
                               session: session,
                               track: e.track,
+                              number: group != null ? i + 1 : null,
                               active: session.current?.id == e.track.id,
                               more: () => widget.more(e.track),
                               play: () async {
@@ -809,7 +1006,7 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
       _error = null;
     });
     try {
-      final results = await widget.session.api.searchSources(q);
+      final results = await widget.session.api.searchSources(q, dedup: false);
       if (!mounted || rev != _rev) return;
       setState(() => _hits = results);
     } catch (e) {
@@ -952,9 +1149,16 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
                                 final dur = hit.duration > 0
                                     ? ' · ${clock(Duration(seconds: hit.duration))}'
                                     : '';
-                                return Padding(
+                                return Container(
+                                  decoration: BoxDecoration(
+                                    color: isPreview
+                                        ? const Color(0x22e63946)
+                                        : null,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 6,
+                                    horizontal: 4,
                                   ),
                                   child: Row(
                                     children: [
@@ -966,10 +1170,54 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
                                               : () => _togglePreview(hit),
                                           child: Row(
                                             children: [
-                                              remoteCover(
-                                                hit.coverUrl,
-                                                44,
-                                                radius: 4,
+                                              Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  remoteCover(
+                                                    hit.coverUrl,
+                                                    44,
+                                                    radius: 4,
+                                                  ),
+                                                  Container(
+                                                    width: 44,
+                                                    height: 44,
+                                                    decoration: BoxDecoration(
+                                                      color: isPreview
+                                                          ? Colors.black54
+                                                          : Colors.black26,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                    child: Center(
+                                                      child:
+                                                          isPreview &&
+                                                              _previewLoading
+                                                          ? const SizedBox.square(
+                                                              dimension: 18,
+                                                              child:
+                                                                  CircularProgressIndicator(
+                                                                    strokeWidth:
+                                                                        2,
+                                                                    color:
+                                                                        accent,
+                                                                  ),
+                                                            )
+                                                          : Icon(
+                                                              isPreview
+                                                                  ? Icons
+                                                                        .pause_rounded
+                                                                  : Icons
+                                                                        .play_arrow_rounded,
+                                                              size: 22,
+                                                              color: isPreview
+                                                                  ? accent
+                                                                  : ink,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                               const SizedBox(width: 10),
                                               Expanded(
@@ -981,6 +1229,9 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
                                                       hit.title,
                                                       type(
                                                         14,
+                                                        color: isPreview
+                                                            ? accent
+                                                            : ink,
                                                         weight: FontWeight.w700,
                                                       ),
                                                     ),
@@ -996,44 +1247,22 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
                                           ),
                                         ),
                                       ),
-                                      IconButton(
-                                        tooltip: isPreview
-                                            ? 'Stop preview'
-                                            : 'Preview version',
-                                        onPressed: _replacingToken != null
-                                            ? null
-                                            : () => _togglePreview(hit),
-                                        icon: isPreview && _previewLoading
-                                            ? const SizedBox.square(
-                                                dimension: 18,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: accent,
-                                                    ),
-                                              )
-                                            : Icon(
-                                                isPreview
-                                                    ? Icons.stop_rounded
-                                                    : Icons.play_arrow_rounded,
-                                                color: isPreview ? accent : ink,
-                                              ),
-                                      ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 8),
                                       SizedBox(
-                                        height: 36,
-                                        child: FilledButton(
-                                          style: FilledButton.styleFrom(
-                                            backgroundColor: accent,
+                                        width: 40,
+                                        height: 40,
+                                        child: IconButton.filled(
+                                          tooltip: 'Replace with this version',
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: isPreview
+                                                ? accent
+                                                : const Color(0xff252529),
                                             foregroundColor: ink,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                            ),
                                           ),
                                           onPressed: _replacingToken != null
                                               ? null
                                               : () => _pick(hit),
-                                          child: busy
+                                          icon: busy
                                               ? const SizedBox.square(
                                                   dimension: 16,
                                                   child:
@@ -1042,17 +1271,9 @@ class _ReplaceVersionSheetState extends State<_ReplaceVersionSheet> {
                                                         color: ink,
                                                       ),
                                                 )
-                                              : const Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Icon(
-                                                      Icons.check_rounded,
-                                                      size: 16,
-                                                    ),
-                                                    SizedBox(width: 4),
-                                                    Text('Use'),
-                                                  ],
+                                              : const Icon(
+                                                  Icons.check_rounded,
+                                                  size: 20,
                                                 ),
                                         ),
                                       ),

@@ -437,42 +437,7 @@ void main() {
       expect(Track.fromAllRows(result).length, 7);
     });
 
-    test('MapNode, MapRegion, WaveMapResult, SearchHit parsing', () {
-      final map = WaveMapResult.fromJson({
-        'nodes': [
-          {
-            'id': 7,
-            'x': 250.5,
-            'y': 410.0,
-            'pinned': true,
-            'cluster_id': 3,
-            'region': 'Ambient',
-            'track': {
-              'id': 7,
-              'title': 'Drift',
-              'artist': 'Eno',
-              'storage': 'none',
-            },
-          },
-        ],
-        'regions': [
-          {'name': 'Ambient', 'x': 240, 'y': 380, 'cluster_id': 3},
-        ],
-        'mode': 'venture',
-        'vibe': {'active': true, 'label': 'Calm'},
-      });
-      expect(map.mode, 'venture');
-      expect(map.nodes.single.pinned, true);
-      expect(map.nodes.single.clusterId, 3);
-      expect(map.nodes.single.region, 'Ambient');
-      expect(map.nodes.single.toPinnedJson(), {
-        'id': 7,
-        'x': 250.5,
-        'y': 410.0,
-      });
-      expect(map.regions.single.name, 'Ambient');
-      expect(map.vibe?['label'], 'Calm');
-
+    test('SearchHit and Track version parsing', () {
       final hit = SearchHit.fromJson({
         'artist': 'M83',
         'title': 'Midnight City',
@@ -487,6 +452,21 @@ void main() {
       expect(hit.coverUrl, 'https://img.example/1.jpg');
       expect(hit.inLibrary, 1);
       expect(hit.liked, true);
+
+      final versioned = Track({
+        'id': 9,
+        'title': 'Song',
+        'artist': 'Band',
+        'storage': 'file',
+        'meta': {'v': 170000123},
+      });
+      final api = MuseApi('https://muse.example');
+      addTearDown(api.close);
+      expect(versioned.version, 170000123);
+      expect(
+        api.playUrl(versioned).toString(),
+        'https://muse.example/api/play/9?v=170000123',
+      );
     });
   });
 
@@ -902,51 +882,6 @@ void main() {
         expect(session.current?.storage, 'cache');
       },
     );
-
-    test('fetchWaveMap, applyMapRoute, and playFromMap', () async {
-      final server = MockV2Server();
-      final audio = MockAudioPlayer();
-      final session = Session(server, audio, (e) => fail('Unexpected error: $e'));
-      addTearDown(session.dispose);
-      await session.initialize();
-      await session.play([(track: Track(server.tracks[1]!), from: 'Lib')], 0);
-
-      final pinned = [
-        MapNode(track: Track(server.tracks[1]!), x: 400, y: 300, pinned: true),
-      ];
-      final map = await session.fetchWaveMap(
-        mode: 'new',
-        pinned: pinned,
-        artistLimit: 3,
-      );
-      expect(map.mode, 'new');
-      expect(map.nodes.length, 2);
-      expect(session.liveVibe?['label'], 'Map mood');
-
-      final mapCall = server.calls.lastWhere((c) => c.path == 'map/wave');
-      expect(mapCall.body?['artistLimit'], 3);
-      expect(mapCall.body?['pinned'], [
-        {'id': 1, 'x': 400.0, 'y': 300.0},
-      ]);
-
-      final beforePlayCalls = audio.playCalls;
-      session.applyMapRoute([
-        Track(server.tracks[5]!),
-        Track(server.tracks[6]!),
-      ]);
-      expect(session.current?.id, 1);
-      expect(session.queue.map((e) => e.track.id), [1, 5, 6]);
-      expect(audio.playCalls, beforePlayCalls);
-
-      await session.playFromMap(Track(server.tracks[5]!), [
-        Track(server.tracks[6]!),
-        Track(server.tracks[2]!),
-      ]);
-      expect(session.index, 0);
-      expect(session.current?.id, 5);
-      expect(session.queue.map((e) => e.track.id), [5, 6, 2]);
-      expect(audio.setUrlCalls.last, endsWith('/api/play/5'));
-    });
   });
 
   group('Catalog Online Search & Replace Version Sheet widgets', () {
@@ -980,7 +915,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Online'));
+        await tester.tap(find.text('ONLINE'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), 'M83');
         await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -1055,8 +990,14 @@ void main() {
       expect(find.text('Replace audio version'), findsOneWidget);
       expect(find.text('Midnight City (Live)'), findsOneWidget);
 
-      // Tap preview button -> pauses main player and loads preview URL
-      await tester.tap(find.byTooltip('Preview version'));
+      // Tap row -> pauses main player and loads preview URL; search passed dedup=false
+      expect(
+        server.calls.any(
+          (c) => c.path == 'sources/search' && c.body?['dedup'] == false,
+        ),
+        true,
+      );
+      await tester.tap(find.text('Midnight City (Live)'));
       await tester.pumpAndSettle();
       expect(audio.pauseCalls, greaterThanOrEqualTo(1));
       expect(
@@ -1064,10 +1005,9 @@ void main() {
         'https://muse.example/api/sources/preview?token=tok-live-1',
       );
       expect(previewAudio.playCalls, 1);
-      expect(find.byTooltip('Stop preview'), findsOneWidget);
 
-      // Tap Use -> stops preview and replaces version
-      await tester.tap(find.text('Use'));
+      // Tap checkmark button -> stops preview and replaces version
+      await tester.tap(find.byTooltip('Replace with this version'));
       await tester.pumpAndSettle();
 
       expect(previewAudio.stopCalls, greaterThanOrEqualTo(2));

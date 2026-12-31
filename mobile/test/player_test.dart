@@ -203,8 +203,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f.first);
+      await tester.pump();
       await tester.tap(f.first);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
     }
 
     await tap(find.bySemanticsLabel('Seek'));
@@ -212,7 +215,11 @@ void main() {
     await tap(find.byTooltip('Play'));
     expect(audio.position.inSeconds, closeTo(103, 1));
     await tap(find.byTooltip('Add to Favorites'));
-    expect(find.byTooltip('Remove from Favorites'), findsOneWidget);
+    expect(find.byTooltip('Remove from Favorites'), findsWidgets);
+    expect(
+      server.actions.any((a) => a['id'] == 1 && a['action'] == 'like'),
+      true,
+    );
     await tap(find.byTooltip('More'));
     await tap(find.text('Add to playlist'));
     await tap(find.text('В ноль').last);
@@ -234,7 +241,7 @@ void main() {
     await tester.tap(find.text('Start Explore'));
     await tester.pumpAndSettle();
     expect(find.textContaining('No playable tracks'), findsOneWidget);
-    await tester.tap(find.text('Search'));
+    await tester.tap(find.text('SEARCH'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
   });
@@ -258,16 +265,23 @@ void main() {
       );
       await tester.pumpAndSettle();
       Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f.first);
+        await tester.pump();
         await tester.tap(f.first);
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
       }
 
-      expect(find.text('Faidherbe Square'), findsOneWidget);
-      await tap(find.text('QUEUE'));
+      expect(find.text('Faidherbe Square'), findsWidgets);
+      expect(find.text('QUEUE · 7'), findsOneWidget);
       expect(find.text('FROM: EXPLORE'), findsOneWidget);
       await tap(find.text('Do Your Worst'));
       expect(audio.url, endsWith('/api/play/2'));
-      await tap(find.text('Library'));
+      await tap(find.text('LIBRARY'));
+      await tap(find.text('В ноль'));
+      expect(server.requests.last, contains('list=2'));
+      await tap(find.byTooltip('Back to Library'));
+      await tap(find.text('Albums'));
       await tap(find.text('Immunity'));
       expect(server.requests.last, contains('album=Immunity'));
       await tap(find.byTooltip('Back to Library'));
@@ -275,21 +289,14 @@ void main() {
       await tap(find.text('Tracks'));
       await tap(find.byTooltip('Liked only'));
       expect(server.requests.last, contains('kind=liked'));
-      await tap(find.text('Playlists'));
-      await tap(find.text('В ноль'));
-      expect(server.requests.last, contains('list=2'));
-      await tap(find.text('History'));
-      expect(find.text('FROM: EXPLORE'), findsOneWidget);
-      await tap(find.text('Search'));
+      await tap(find.text('SEARCH'));
       await tester.enterText(find.byType(TextField), 'Tycho');
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(server.requests.last, contains('q=Tycho'));
-      await tap(find.text('Flow').last);
+      await tap(find.text('FLOW'));
+      await tap(find.text('MODE'));
       await tap(find.text('Discover'));
-      await tester.ensureVisible(find.text('Start Discover'));
-      await tester.pumpAndSettle();
-      await tap(find.text('Start Discover'));
       expect(audio.url, endsWith('/api/play/7'));
       expect(tester.takeException(), isNull);
     });

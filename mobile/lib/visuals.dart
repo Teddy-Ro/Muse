@@ -3,10 +3,18 @@ import 'api.dart';
 import 'session.dart';
 
 const accent = Color(0xffe63946);
+const accentSoft = Color(0x26e63946);
+const accentLine = Color(0x85e63946);
+const bg = Color(0xff000000);
+const surface = Color(0xff070707);
+const panel = Color(0xff111110);
+const surface3 = Color(0xff1b1b19);
 const ink = Color(0xfff4f3ef);
-const muted = Color(0xffa3a2a1);
-const panel = Color(0xff141414);
-const hairline = Color(0x20ffffff);
+const ink2 = Color(0xffc6c4be);
+const muted = Color(0xff8d8b84);
+const faint = Color(0xff57554f);
+const hairline = Color(0x24ffffff);
+const lineStrong = Color(0x47ffffff);
 
 TextStyle type(
   double size, {
@@ -161,62 +169,214 @@ Widget vibeChip(Json vibe, {VoidCallback? onReset}) {
   );
 }
 
-Widget cover(MuseApi api, String? path, double size, {double radius = 6}) {
+Widget cover(MuseApi api, String? path, double size, {double radius = 0}) {
   final fallback = ColoredBox(
     color: panel,
-    child: Center(child: glyph('brand', size * .56)),
+    child: Center(child: glyph('brand', size * .52)),
   );
   // Use the authenticated client only for Muse's own cover paths.
   final valid = path != null && RegExp(r'^/api/cover/[0-9]+$').hasMatch(path);
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(radius),
-    child: SizedBox.square(
-      dimension: size,
-      child: valid
-          ? Image.network(
-              api.base.resolve(path).toString(),
-              headers: api.headers,
-              fit: BoxFit.cover,
-              cacheWidth: (size * 3).round().clamp(120, 1200),
-              errorBuilder: (_, _, _) => fallback,
-            )
-          : fallback,
-    ),
+  final child = SizedBox.square(
+    dimension: size,
+    child: valid
+        ? Image.network(
+            api.base.resolve(path).toString(),
+            headers: api.headers,
+            fit: BoxFit.cover,
+            cacheWidth: (size * 3).round().clamp(120, 1200),
+            errorBuilder: (_, _, _) => fallback,
+          )
+        : fallback,
   );
+  return radius > 0
+      ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: child)
+      : child;
 }
 
-Widget remoteCover(String? url, double size, {double radius = 6}) {
+Widget remoteCover(String? url, double size, {double radius = 0}) {
   final fallback = ColoredBox(
     color: panel,
-    child: Center(child: glyph('brand', size * .56)),
+    child: Center(child: glyph('brand', size * .52)),
   );
   final uri = url != null ? Uri.tryParse(url) : null;
   final valid =
       uri != null &&
       (uri.scheme == 'https' || uri.scheme == 'http') &&
       uri.host.isNotEmpty;
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(radius),
-    child: SizedBox.square(
-      dimension: size,
-      child: valid
-          ? Image.network(
-              uri.toString(),
-              fit: BoxFit.cover,
-              cacheWidth: (size * 3).round().clamp(120, 1200),
-              errorBuilder: (_, _, _) => fallback,
-            )
-          : fallback,
-    ),
+  final child = SizedBox.square(
+    dimension: size,
+    child: valid
+        ? Image.network(
+            uri.toString(),
+            fit: BoxFit.cover,
+            cacheWidth: (size * 3).round().clamp(120, 1200),
+            errorBuilder: (_, _, _) => fallback,
+          )
+        : fallback,
   );
+  return radius > 0
+      ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: child)
+      : child;
 }
 
-Widget art(Session session, Track t, double size, {double radius = 6}) => cover(
+Widget art(Session session, Track t, double size, {double radius = 0}) => cover(
   session.api,
   t.cover ? '/api/cover/${t.id}' : null,
   size,
   radius: radius,
 );
+
+/// Sharp 3-bar Signal Red equalizer icon (animated when playing, stepped static when paused).
+class EqualizerBars extends StatefulWidget {
+  final bool playing;
+  final double size;
+  final Color color;
+  const EqualizerBars({
+    super.key,
+    required this.playing,
+    this.size = 16,
+    this.color = accent,
+  });
+
+  @override
+  State<EqualizerBars> createState() => _EqualizerBarsState();
+}
+
+class _EqualizerBarsState extends State<EqualizerBars>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (widget.playing) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(EqualizerBars oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!widget.playing && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final barW = (widget.size * 0.19).clamp(2.2, 4.0);
+    final gap = (widget.size * 0.13).clamp(1.5, 3.0);
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, _) {
+          final t = _ctrl.value;
+          double h(double phase, double staticFrac) {
+            if (!widget.playing) return widget.size * staticFrac;
+            final wave = (0.5 + 0.5 * ((t * 2 + phase) % 1.0 - 0.5).abs() * 2);
+            return widget.size * (0.28 + 0.72 * (1.0 - wave).clamp(0.0, 1.0));
+          }
+
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(width: barW, height: h(0.0, 0.45), color: widget.color),
+              SizedBox(width: gap),
+              Container(width: barW, height: h(0.35, 0.92), color: widget.color),
+              SizedBox(width: gap),
+              Container(width: barW, height: h(0.68, 0.62), color: widget.color),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 2x2 Monolith collage with 1px black grid seam for playlists without custom artwork.
+class PlaylistMosaicCover extends StatelessWidget {
+  final MuseApi api;
+  final List<String?> covers;
+  final double size;
+  final bool isFavorites;
+
+  const PlaylistMosaicCover({
+    super.key,
+    required this.api,
+    required this.covers,
+    required this.size,
+    this.isFavorites = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final valid = covers.where((c) => c != null && c.isNotEmpty).take(4).toList();
+    if (valid.isEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: panel,
+          border: Border.all(color: hairline),
+        ),
+        child: Center(
+          child: glyph(
+            isFavorites ? 'heart' : 'list-music',
+            size * 0.34,
+            isFavorites ? accent : muted,
+          ),
+        ),
+      );
+    }
+    if (valid.length == 1) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(border: Border.all(color: hairline)),
+        child: cover(api, valid.first, size, radius: 0),
+      );
+    }
+    final cell = (size - 1) / 2;
+    String? pick(int idx) => valid[idx % valid.length];
+    return Container(
+      width: size,
+      height: size,
+      color: bg,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              cover(api, pick(0), cell, radius: 0),
+              const SizedBox(width: 1),
+              cover(api, pick(1), cell, radius: 0),
+            ],
+          ),
+          const SizedBox(height: 1),
+          Row(
+            children: [
+              cover(api, pick(2), cell, radius: 0),
+              const SizedBox(width: 1),
+              cover(api, pick(3), cell, radius: 0),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 Widget line(String text, TextStyle style) =>
     Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
@@ -280,19 +440,14 @@ class TrackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final small = MediaQuery.sizeOf(context).width <= 360;
     return Container(
-      height: session.compact ? 56 : 68,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
+      height: session.compact ? 54 : 64,
       decoration: BoxDecoration(
-        gradient: active
-            ? const LinearGradient(
-                colors: [Color(0x2ae63946), Colors.transparent],
-              )
-            : null,
+        color: active ? accentSoft : null,
         border: const Border(bottom: BorderSide(color: hairline)),
       ),
       child: Row(
         children: [
-          Container(width: 2, height: 44, color: active ? accent : null),
+          Container(width: 2, height: double.infinity, color: active ? accent : null),
           Expanded(
             child: InkWell(
               onTap: play,
@@ -301,11 +456,16 @@ class TrackRow extends StatelessWidget {
                   const SizedBox(width: 12),
                   if (number != null)
                     SizedBox(
-                      width: small ? 21 : 26,
-                      child: Text(
-                        number.toString().padLeft(2, '0'),
-                        style: type(12, color: active ? accent : muted),
-                      ),
+                      width: small ? 24 : 28,
+                      child: active
+                          ? EqualizerBars(
+                              playing: session.player.playing || session.isBusyLoading,
+                              size: 15,
+                            )
+                          : Text(
+                              number.toString().padLeft(2, '0'),
+                              style: type(12, color: muted),
+                            ),
                     ),
                   art(
                     session,
@@ -314,12 +474,26 @@ class TrackRow extends StatelessWidget {
                         ? 34
                         : small
                         ? 38
-                        : 42,
-                    radius: 4,
+                        : 40,
+                    radius: 0,
                   ),
                   const SizedBox(width: 10),
-                  Expanded(child: meta(track.title, track.artist)),
-                  if (!small && track.duration > Duration.zero)
+                  Expanded(
+                    child: meta(
+                      track.title,
+                      track.artist,
+                      size: 14,
+                    ),
+                  ),
+                  if (active && number == null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, right: 4),
+                      child: EqualizerBars(
+                        playing: session.player.playing || session.isBusyLoading,
+                        size: 15,
+                      ),
+                    )
+                  else if (!small && track.duration > Duration.zero)
                     Padding(
                       padding: const EdgeInsets.only(left: 4),
                       child: Text(
@@ -331,8 +505,8 @@ class TrackRow extends StatelessWidget {
               ),
             ),
           ),
-          heart(session, track, width: 40),
-          action('ellipsis', 'More', more, width: 40, size: 19, color: muted),
+          heart(session, track, width: 38),
+          action('ellipsis', 'More', more, width: 38, size: 19, color: muted),
         ],
       ),
     );

@@ -180,13 +180,11 @@ class TestV2API(unittest.TestCase):
         st = self.client.get("/api/state").json
         self.assertTrue(any(v["name"] == "Мой ночной микс" for v in st["vibes"]))
 
-        # /api/map returns points and clusters
-        m = self.client.get("/api/map").json
-        self.assertEqual(len(m["points"]), 10)
-        self.assertTrue(len(m["clusters"]) >= 1)
-        pt = m["points"][0]
-        for key in ("id", "artist", "title", "x", "y", "cluster_id", "liked", "playable"):
-            self.assertIn(key, pt)
+        # /api/map and /api/map/wave were removed cleanly
+        self.assertEqual(self.client.get("/api/map").status_code, 404)
+        self.assertEqual(
+            self.client.post("/api/map/wave", json={}, headers={"X-Wave": "1"}).status_code, 404
+        )
 
         # /api/wave with source='vibe'
         vibe_wave = self.post(
@@ -543,60 +541,46 @@ class TestV2API(unittest.TestCase):
             self.assertEqual(pf["archived"], 1)
             self.assertIn("status", pf)
 
-    def test_wave_map_endpoint_and_pinned_preservation(self):
+    def test_album_cover_sharing_neural_endpoints_and_undeduped_versions(self):
+        # 1. Shared album cover: 1 track has cover -> sibling tracks and /api/albums share it
         tracks = [
-            {
-                "artist": f"Artist {i % 6}",
-                "title": f"Song {i}",
-                "genre": "rock, synth" if i % 2 == 0 else "ambient, chill",
-                "energy": 0.85 if i % 2 == 0 else 0.25,
-                "valence": 0.4 if i % 2 == 0 else 0.7,
-            }
-            for i in range(1, 19)
+            {"artist": "Muse", "title": "New Born", "album": "Origin of Symmetry", "genre": "rock"},
+            {"artist": "Muse", "title": "Bliss", "album": "Origin of Symmetry", "genre": "rock"},
+            {"artist": "Muse", "title": "Space Dementia", "album": "Origin of Symmetry", "genre": "rock"},
+            {"artist": "Tycho", "title": "Awake", "album": "Awake", "genre": "ambient"},
+            {"artist": "Tycho", "title": "Montana", "album": "Awake", "genre": "ambient"},
         ]
-        self.post("import", text=json.dumps(tracks), name="Wave Pool")
-        self.post("vibes/rebuild")
+        self.post("import", text=json.dumps(tracks), name="Albums Mix")
+        (self.root / "covers" / "1.jpg").write_bytes(b"\xff\xd8\xff\xe0JFIF")
 
-        first = self.post(
-            "map/wave",
-            cfg={"mode": "mix", "explore": 0, "spacing": 0},
-            audio=False,
-            artistLimit=2,
-            limit=12,
-        )
-        self.assertEqual(first["mode"], "mix")
-        self.assertIn("nodes", first)
-        self.assertIn("regions", first)
-        self.assertIn("vibe", first)
-        self.assertTrue(len(first["nodes"]) >= 6)
-        n0 = first["nodes"][0]
-        for key in ("id", "x", "y", "pinned", "track"):
-            self.assertIn(key, n0)
-        self.assertEqual(n0["track"]["id"], n0["id"])
+        t2 = self.client.get("/api/track/2").json
+        self.assertEqual(t2["cover"], "/api/cover/2")
+        with self.client.get("/api/cover/2") as cov_resp:
+            self.assertEqual(cov_resp.status_code, 200)
+            self.assertEqual(cov_resp.data, b"\xff\xd8\xff\xe0JFIF")
 
-        # Pin first 3 nodes at exact custom coordinates and refresh in Discover mode
-        pinned = [
-            {"id": first["nodes"][0]["id"], "x": 700.0, "y": 340.0},
-            {"id": first["nodes"][1]["id"], "x": 850.5, "y": 240.5},
-            {"id": first["nodes"][2]["id"], "x": 980.0, "y": 290.0},
-        ]
-        second = self.post(
-            "map/wave",
-            cfg={"mode": "new", "explore": 0.2, "spacing": 0},
-            audio=False,
-            currentId=pinned[0]["id"],
-            pinned=pinned,
-            artistLimit=2,
-            limit=12,
-        )
-        self.assertEqual(second["mode"], "new")
-        by_id = {n["id"]: n for n in second["nodes"]}
-        for p in pinned:
-            self.assertIn(p["id"], by_id)
-            self.assertTrue(by_id[p["id"]]["pinned"])
-            self.assertAlmostEqual(by_id[p["id"]]["x"], p["x"], places=2)
-            self.assertAlmostEqual(by_id[p["id"]]["y"], p["y"], places=2)
-            self.assertEqual(by_id[p["id"]]["track"]["id"], p["id"])
+        albs = {a["name"]: a for a in self.client.get("/api/albums").json["rows"]}
+        self.assertIsNotNone(albs["Origin of Symmetry"]["cover"])
+
+        # 2. Neural endpoints
+        ns0 = self.client.get("/api/neural/status").json
+        self.assertIn("ready", ns0)
+        tr = self.post("neural/train", epochs=2)
+        self.assertIn("result", tr)
+        self.assertTrue(tr["status"]["ready"])
+
+        # 3. Undeduped search returns multiple versions with identical artist + title
+        self.post("settings", permissions={"subsonic": True, "soundcloud": True})
+        h_sub = Hit(Recording("Muse", "Bliss", 252), "sub-1", Download("https://example.invalid/1.wav", ".wav"))
+        h_sc = Hit(Recording("Muse", "Bliss", 295), "sc-1", YtDlpAsset("https://soundcloud.com/muse/bliss-live"))
+        with (
+            patch.object(Subsonic, "search", return_value=[h_sub]),
+            patch.object(SoundCloud, "search", return_value=[h_sc]),
+        ):
+            deduped = self.post("sources/search", query="Muse Bliss")["rows"]
+            all_vers = self.post("sources/search", query="Muse Bliss", dedup=False)["rows"]
+            self.assertEqual(len(deduped), 1)
+            self.assertEqual(len(all_vers), 2)
 
 
 if __name__ == "__main__":
