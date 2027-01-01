@@ -1,10 +1,265 @@
-# Muse
+<div align="center">
+  <img src="static/mark.svg" width="84" alt="Muse logo" />
+  <h1>Muse</h1>
+  <p><strong>Self-Hosted Music Streaming Platform &amp; Multi-Stage Neural Recommendation Engine</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12" />
+    <img src="https://img.shields.io/badge/Flutter-3.x-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
+    <img src="https://img.shields.io/badge/RecSys_Core-Pure_Stdlib_(%3C150MB_RAM)-E63946?style=flat-square" alt="Pure Stdlib RecSys" />
+    <img src="https://img.shields.io/badge/Audio_ML-CLAP_%7C_EffNet_%7C_MERT-111110?style=flat-square" alt="Audio ML" />
+    <img src="https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL" />
+    <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" />
+  </p>
+  <p>
+    <a href="#mobile--interactive-map-ui">Mobile &amp; Map UI</a> &middot;
+    <a href="#system-architecture">Architecture</a> &middot;
+    <a href="#recommendation-engine-recsys-v2">RecSys Models</a> &middot;
+    <a href="#offloaded-gpu-audio-pipeline">GPU Audio Worker</a> &middot;
+    <a href="#media-sourcing--caching">Media Pipeline</a> &middot;
+    <a href="#quick-start">Quick Start</a>
+  </p>
+</div>
 
-Персональное музыкальное радио для браузера. Один пользователь, Flask и Waitress, SQLite, собственный плеер на HTML Audio. Сервер работает без платных API. Для обучения по файлам и слушателям есть отдельный модуль на ноутбуке.
+<br />
 
-## Первый запуск
+<p align="center">
+  <img src="design/mobile/preview.png" alt="Muse Mobile UI — Listen, Queue, and Library" width="92%" />
+</p>
 
-В проекте на текущем ноутбуке уже есть окружение. При обновлении установи зависимости командой `uv pip install --python .venv/bin/python -r requirements.txt` или через pip. Для повторного запуска из папки проекта достаточно команды `.venv/bin/python app.py`. При новом развёртывании под Linux с Python 3.12 или новее выполни команды ниже.
+<p align="center">
+  <em>Muse Mobile (Flutter) in Monolith dark UI: Now Playing with waveform scrubber &amp; live vibe steering, dynamic Queue with source dividers, and Library.</em>
+</p>
+
+---
+
+## Overview
+
+**Muse** is a personal, self-hosted music streaming server and recommendation system designed to deliver commercial-grade personalization without paid APIs, cloud lock-in, or heavy server hardware.
+
+The system splits **online serving** from **heavy audio representation learning**:
+
+- **Low-Memory Production Server (`< 150 MB` RAM):** Runs on Flask + Waitress + SQLite (WAL). The entire multi-stage recommendation engine — Personalized PageRank, Bayesian Thompson-Sampling Contextual Bandit, a 2-tower Sequential Neural Attention network, Spherical K-Means++, Power-Iteration PCA, and MMR diversification — is implemented in **pure Python stdlib** with zero NumPy/PyTorch runtime dependencies.
+- **Offloaded Cloud GPU Feature Pipeline:** Heavy audio foundation models (`CLAP`, `Essentia / Discogs-EffNet`, `MERT`, `UMAP`) run asynchronously on free Kaggle `2x Tesla T4` GPUs (scheduled every 3 days via GitHub Actions) or locally on CPU, syncing compact `float16` embeddings and 7-axis mood vectors through Google Drive (`rclone`).
+- **Cross-Platform Clients:** Native **Flutter** app for Android & iOS (with system media notifications and persistent sessions) plus a **Monolith Web UI** featuring an interactive 2D cover-art recommendation map.
+- **Zero-Paywall Multi-Source Media Resolution:** Aggregates SoundCloud, YouTube Music, YouTube, OpenSubsonic, Openverse, Jamendo, ListenBrainz, and cloud/local folders with smart version matching, single-flight on-demand downloading, and an LRU disk cache that automatically promotes liked tracks to permanent storage.
+
+---
+
+## Mobile & Interactive Map UI
+
+### Flutter Mobile Client (Android & iOS)
+
+| Now Playing &amp; Live Steering | Dynamic Queue | Library &amp; Collections |
+| :---: | :---: | :---: |
+| <img src="mobile/preview/listen.png" width="250" alt="Muse Mobile Listen" /> | <img src="mobile/preview/queue.png" width="250" alt="Muse Mobile Queue" /> | <img src="mobile/preview/library.png" width="250" alt="Muse Mobile Library" /> |
+| Waveform scrubber, Flow mode selector, live vibe steering chip, and instant feedback (`like`, `skip`, `more`, `less`). | Source-grouped queue (`Flow`, `Explore`, playlists), shuffle remaining, play-next, and live queue rebalancing. | Playlists with mosaic covers, albums, artists, tracks, search, history, and full settings. |
+
+### Interactive 2D Cover-Art Recommendation Map
+
+Every track in the library is projected into a 2D semantic-acoustic space (via **UMAP** on CLAP/EffNet embeddings, with a pure-Python **centered sparse Power-Iteration PCA** fallback). Users can explore genre clusters visually, filter by artist density, and click tracks to draw a custom listening route (`1 → 2 → 3`) directly into the playback queue.
+
+<p align="center">
+  <img src="design/map/references/current/desktop.png" alt="Muse Interactive 2D Cover-Art Map — Desktop" width="92%" />
+</p>
+
+<p align="center">
+  <img src="design/map/references/current/phone.png" alt="Muse 2D Map — Mobile" width="38%" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="design/map/references/current/filter.png" alt="Muse 2D Map — Mobile Filter Sheet" width="38%" />
+</p>
+
+---
+
+## System Architecture
+
+Muse separates latency-sensitive streaming and online ranking on a lightweight VPS from batch GPU audio representation learning:
+
+```mermaid
+flowchart TB
+    subgraph Clients["Clients (Cross-Platform)"]
+        Mobile["Flutter Mobile App\n(Android / iOS, just_audio,\nMedia Controls)"]
+        Web["Monolith Web UI\n(HTML Audio, Media Session,\nInteractive 2D Cover Map)"]
+    end
+
+    subgraph Server["Muse VPS Server — Flask + Waitress + SQLite WAL (<150 MB RAM)"]
+        API["HTTP API & Auth\n(app.py, muse/routes.py)"]
+        RecSys["RecSys v2 Core (Pure Stdlib)\n(engine.py, recsys_v2.py, neural_seq.py)"]
+        Media["Media Pipeline & Job Queue\n(providers.py, matching.py, jobs.py,\nstream.py, covers.py)"]
+        Cache["Storage & LRU Cache\n(cache.py: data/cache/ -> data/files/)"]
+        Enricher["Background Enricher\n(enricher.py: ListenBrainz,\nLast.fm, YTMusic Graph)"]
+        GDriveSync["Cloud Archive Sync\n(gdrive.py via rclone)"]
+        DB[("SQLite WAL\nwave.db\n(tracks, events, links,\nembeddings, bandit_state)")]
+    end
+
+    subgraph Compute["Offloaded Audio ML Compute (Kaggle 2x T4 / Local CPU)"]
+        GHA["GitHub Actions Cron\n(Every 3 days)"]
+        Worker["Audio Feature Worker\n(worker/audio_worker.py)"]
+        Models["CLAP 512-d + EffNet +\nMERT + UMAP 2D + DSP"]
+        VibeSrv["Optional Live Text Vibe Server\n(LOCAL_VIBE_URL /encode)"]
+    end
+
+    GDrive[("Google Drive\nAudio Archive &\nJSONL v2 Deltas")]
+    Sources["External Catalogs\nSoundCloud · YTMusic · YouTube\nOpenSubsonic · Openverse · Jamendo"]
+
+    Mobile <-->|HTTPS / JSON / Audio Stream| API
+    Web <-->|HTTPS / JSON / Audio Stream| API
+    API --> RecSys
+    API --> Media
+    API -.->|Optional free-text vibe| VibeSrv
+    RecSys <--> DB
+    Media <--> DB
+    Media <--> Cache
+    Media <--> Sources
+    Enricher <--> DB
+    Enricher <--> Sources
+    GDriveSync <--> DB
+    GDriveSync <-->|pending_audio.json /\nfeatures_delta.jsonl| GDrive
+    GHA -->|Trigger kernel| Worker
+    Worker <-->|rclone batches| GDrive
+    Worker --> Models
+    Worker -.->|Direct push /api/features| API
+```
+
+### Architectural Decisions
+
+| Concern | Solution | Why |
+| :--- | :--- | :--- |
+| **VPS Memory Budget** | Pure Python stdlib ML (`math.sumprod`, `struct` `float16` blobs, sparse dicts) | Runs comfortably in a `1 GB` Docker container (`< 150 MB` RSS) without PyTorch/NumPy overhead. |
+| **Heavy Audio Inference** | Asynchronous Kaggle `2x Tesla T4` worker synced via `rclone` + Google Drive | Free `30 GPU-hrs/week` for CLAP/EffNet/MERT/UMAP while keeping the VPS stateless with respect to ML runtimes. |
+| **Audio Storage Economics** | Unified LRU cache (`data/cache/`) + auto-promotion of liked tracks to `data/files/` | Bounded disk footprint (`WAVE_CACHE_MB`), while favorite tracks are never evicted and remain instantly playable. |
+| **Cold-Start & Discovery** | Polite background enricher building a heterogeneous track/artist/tag graph + candidate pool (`candidate=1`) | Recommends and streams tracks the user has never imported locally, resolving audio on demand via single-flight jobs. |
+
+---
+
+## Recommendation Engine (`RecSys v2`)
+
+Muse generates personalized **Flow** queues through a 6-stage ranking pipeline (`engine.py` + `muse/recsys_v2.py` + `muse/neural_seq.py`):
+
+```mermaid
+flowchart LR
+    Pool["Catalog & Discovery Pool\n(Local + candidate=1)"]
+    Filter["1. Hard Filters\n(Year, Genre, Language,\nVocals, AI-filter, Cooldown)"]
+    Signals["2. 10-Signal Extraction\n(Sound, Taste, Lists, Related,\nSession, Mood, Social,\nPPR Graph, Cluster, Neural)"]
+    Bandit["3. Contextual Bandit\n(Bayesian Linear Thompson\nSampling + Time-of-Day)"]
+    Rocchio["4. Live Steering\n(Rocchio u+ / u- Contrastive\nSession Adjustment)"]
+    MMR["5. MMR Diversification\n(Redundancy Penalty, Artist\nSpacing, Smooth Transitions)"]
+    Queue["6. Live Rebalancing\n(Real-time Tail Re-ranking\non Skip / Like / Boost)"]
+
+    Pool --> Filter --> Signals --> Bandit --> Rocchio --> MMR --> Queue
+```
+
+### Core Models Explained
+
+#### 1. Pure-Python Sequential Neural Recommender (`muse/neural_seq.py`)
+A compact two-tower neural sequence model trained directly on the VPS with analytical backpropagation and Adam (`< 5 MB` RAM, ~2–4 ms inference across 5,000 tracks):
+- **Multi-Modal 40-d Input Sketch:** Projects each track into a unified L2-normalized space combining **20-slot CountSketch** audio embeddings (`CLAP` / spectral), **7-axis centered mood vectors**, and **13-slot `blake2b` signed feature-hashed semantic tokens** (artist, tags, genres, themed playlists, top graph neighbors). Both local audio files and unplayed discovery candidates share the same representation.
+- **Item Tower:** 2-layer Residual SiLU MLP ($\mathbb{R}^{40} \to \mathbb{R}^{28} \to \mathbb{R}^{20}$, L2-normalized) with a skip projection.
+- **Context Tower:** Causal Scaled Dot-Product Attention over the listener's recent interaction sequence with exponential recency decay, cyclic time-of-day conditioning ($\sin/\cos(\text{hour})$, weekend), signed action gates (`more/boost: +1.25`, `like: +1.05`, `repeat: +0.90`, `finish: +0.68`, `skip: -0.58`, `less: -0.82`, `dislike: -1.05`), and a 2-layer Residual SiLU head.
+- **Training Regime:** Cold-start pretraining on themed playlist sequences and 2-hop similarity graph chains, followed by chronological event fine-tuning with hard session negatives (nearby skipped/disliked tracks).
+
+#### 2. Heterogeneous-Graph Personalized PageRank (`PersonalizedPageRank`)
+Builds a sparse multi-relation graph uniting five edge types:
+- `track ↔ artist ↔ similar_artist` (`artist_links`)
+- `track ↔ playlist` (weighted by $1/\sqrt{|P|}$, with generic mega-playlists like *"Favorites"* downweighted to `0.15x`)
+- `track ↔ track` (bidirectional ListenBrainz & YTMusic similarity `links`)
+- `track ↔ tag` (TF-IDF weighted from `track_tags` + inline genres)
+- `track ↔ album` (for multi-track albums)
+
+Runs 12 sparse power iterations ($\alpha = 0.22$) in `< 20 ms`, with log-calibration anchored on non-seed tracks so seeds do not compress candidate scores.
+
+#### 3. Bayesian Linear Thompson-Sampling Contextual Bandit (`ContextualBandit`)
+Balances exploitation of proven signals against exploration across 14 dimensions: the **10 ranking signals** (`sound`, `taste`, `lists`, `related`, `session`, `mood`, `social`, `graph`, `cluster`, `neural`) plus intercept and cyclic time-of-day context ($\sin/\cos(\text{hour})$, weekend).
+- Missing signals are explicitly centered at `0.0` (neutral) rather than imputed with bias.
+- Feedback triggers an exact rank-1 **Sherman-Morrison** Gaussian posterior update $(\mu, \Sigma)$ persisted in SQLite (`bandit_state`).
+- At serve time, weights are sampled via $\theta \sim \mathcal{N}(\mu, \beta^2 \Sigma)$ using pure-Python **Cholesky decomposition**, where $\beta$ scales with the user's exploration slider.
+
+#### 4. Rocchio Contrastive Live Session Steering (`SessionSteering`)
+Tracks immediate session intent (likes, boosts, skips, dislikes) with exponential recency decay to form positive attractor ($u^+$) and negative repeller ($u^-$) prototypes across CLAP embeddings, tags, artists, and all 7 mood axes (`aggressive`, `sad`, `happy`, `relaxed`, `energy`, `valence`, `bpm_norm`). When a user reacts mid-session, `rebalance_queue` re-ranks the upcoming queue tail immediately without restarting playback.
+
+#### 5. Multi-Interest Taste Clustering & 2D Song Map (`build_vibes`)
+Listeners rarely have a single monolithic taste. Instead of averaging a user's library into one centroid, Muse runs deterministic **Spherical K-Means++** over L2-normalized multi-modal track vectors to discover distinct taste clusters (*"My Vibes"*). Candidates are matched against the listener's top clusters (`0.8 * best + 0.2 * second_best`). For the interactive 2D map, coordinates come from GPU **UMAP 2D** when available, seamlessly falling back to pure-Python centered sparse **Power-Iteration PCA**.
+
+#### 6. MMR Diversification & Smooth Transitions (`mmr_select`)
+Greedy **Maximal Marginal Relevance** selects the final queue by trading off relevance against pairwise artist, tag, and acoustic similarity, enforcing artist spacing constraints, novelty targets across modes (`mix`, `new`, `forgotten`, `venture`), and smooth track-to-track transitions.
+
+---
+
+## Offloaded GPU Audio Pipeline
+
+The decoupled worker (`worker/audio_worker.py` + `kaggle_worker/run_muse_gpu.py`) runs outside the VPS and produces versioned **JSONL v2** deltas ingested via `POST /api/features` or synced automatically from Google Drive:
+
+| Extractor | Output | Notes |
+| :--- | :--- | :--- |
+| **CLAP** (`laion/larger_clap_music_and_speech`) | 512-d L2 embeddings, zero-shot 7-axis `mood_vec`, vocal/genre tags, 8 curated vibe presets | Enables both audio-to-audio similarity and zero-shot text-to-audio vibe matching. |
+| **Essentia / Discogs-EffNet** *(optional)* | BPM, dynamics, key, style tags | Complements CLAP with rhythm and production descriptors. |
+| **MERT** (`m-a-p/MERT-v1-95M`) *(optional)* | Musical acoustic representations | Enabled via `--models mert`. |
+| **DSP Fallback** (`dsp`) | Deterministic 64-d vector (24 log-freq band means + 24 stds + 8 onset-autocorrelation BPM lags + 8 global spectral descriptors) | Pure Python radix-2 FFT; zero ML dependencies, runs anywhere. |
+| **2D Map Projection** (`--compute-map`) | `map_x`, `map_y`, `cluster_id` | UMAP 2D + K-Means (with PCA fallback). |
+
+- **Free Cloud Automation:** `.github/workflows/kaggle-audio-worker.yml` bundles `audio_worker.py` into a self-contained Kaggle script kernel and triggers `2x Tesla T4` processing every 3 days (`0 3 */3 * *`).
+- **Live Free-Text Vibes (`LOCAL_VIBE_URL`):** Running `worker/audio_worker.py --serve-vibe 127.0.0.1:8769` exposes `/encode` so users can type arbitrary mood prompts (e.g., *"dark cyberpunk in the rain"*) and steer Flow in real time via CLAP cosine similarity.
+
+See [worker/README.md](worker/README.md) for full `rclone`, Kaggle, and local CPU setup instructions.
+
+---
+
+## Media Sourcing & Caching
+
+Muse treats catalog metadata and local audio files independently: a track card can enter the catalog via playlists, imports, or background graph discovery (`candidate=1`), and its audio is resolved automatically on demand.
+
+| Source | Role | Auth / Keys | Storage Behavior |
+| :--- | :--- | :--- | :--- |
+| **SoundCloud** (`yt-dlp`) | Full audio + covers | None | LRU cache (`data/cache/`), promoted to `data/files/` on like |
+| **YouTube Music / YouTube** (`ytmusicapi`, `yt-dlp`) | Audio, covers, similarity graph | Optional cookies (`YTDLP_COOKIES`) | LRU cache; auto-pauses 5 min on rate limits |
+| **OpenSubsonic** | Personal media server (`search3` / `download`) | `SUBSONIC_URL`, `SUBSONIC_API_KEY` | Permanent storage (`data/files/`) |
+| **Openverse** | CC0 1.0 Wikimedia Commons audio | None | Permanent storage (`data/files/`) |
+| **Jamendo** | Direct audio streams | `JAMENDO_CLIENT_ID` | Streamed directly (not written to disk) |
+| **ListenBrainz &amp; Last.fm** | Session similarity graph, MBIDs, tags | Optional `LASTFM_API_KEY` | Enriches SQLite graph (`links`, `artist_links`, `track_tags`) |
+| **Local / Cloud Folder** (`WAVE_LIBRARY`) | Read-only local or `rclone mount` library | None | Indexed on scan; cached on play/prefetch |
+
+- **Smart Version Matching (`muse/matching.py`):** Filters out live recordings, remixes, covers, slowed/nightcore edits, instrumentals, and 30-second SoundCloud Go+ previews, while preserving manual version overrides.
+- **Single-Flight Jobs &amp; Prefetch (`muse/jobs.py`, `static/prefetch.js`):** Persistent SQLite job queue with HTTP 429 exponential backoff, deduplicated on-demand preparation (`POST /api/prepare/<id>`), and configurable lookahead prefetching for the next `N` queue items.
+- **Cover Art Pipeline (`muse/covers.py`):** Extracts embedded ID3/MP4 tags or fetches provider artwork, resizes, and writes atomically to `data/covers/` (`/api/cover/<id>`).
+
+---
+
+## Repository Structure
+
+```text
+Muse/
+├── app.py                     # Flask + Waitress server, auth, API routes, background workers
+├── engine.py                  # Recommendation orchestrator, filters, scoring & ranking
+├── library.py                 # Catalog schema, metadata parsing, track identity & import
+├── trainer.py                 # Optional local SVD + spectral feature trainer
+├── muse/
+│   ├── recsys_v2.py           # PPR, Thompson-Sampling Bandit, Rocchio Steering, Vibes, PCA, MMR
+│   ├── neural_seq.py          # Pure-Python 2-tower Sequential Neural Attention recommender
+│   ├── enricher.py            # Polite background MBID, tag, similarity-graph & cover enricher
+│   ├── providers.py           # SoundCloud, YTMusic, YouTube, OpenSubsonic, Openverse, Jamendo
+│   ├── matching.py            # Strict/smart version matching & filtering
+│   ├── jobs.py                # Persistent SQLite search/download queue & single-flight ensure
+│   ├── stream.py              # Active stream proxy & HLS manifest handling
+│   ├── cache.py               # Unified LRU disk cache + like-to-permanent promotion
+│   ├── gdrive.py              # rclone Google Drive audio archiving & feature delta sync
+│   ├── covers.py              # Embedded & remote cover extraction/storage
+│   ├── audio.py               # Audio validation & yt-dlp/HTTP downloaders
+│   └── routes.py              # Source management & signed selection routes
+├── mobile/                    # Flutter mobile client (Android & iOS)
+│   ├── lib/                   # Player, Queue, Flow, Library, 2D Map, Media Controls, Settings
+│   └── preview/               # Mobile UI screenshots
+├── worker/                    # Decoupled GPU/CPU audio feature worker (CLAP, EffNet, MERT, DSP)
+├── kaggle_worker/             # Self-contained Kaggle 2x T4 runner & kernel metadata
+├── static/                    # Monolith Web UI & interactive 2D cover-art map
+├── tests/                     # Unit tests, offline RecSys A/B eval, 50k benchmark, Playwright E2E
+├── Dockerfile & compose.yaml  # Production container setup (1 GB RAM limit, loopback port)
+└── .github/workflows/         # Scheduled Kaggle GPU worker automation
+```
+
+---
+
+## Quick Start
+
+### 1. Local Server (Python 3.12+)
 
 ```bash
 python3 -m venv .venv
@@ -12,103 +267,71 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
-Сайт откроется по адресу [127.0.0.1:8765](http://127.0.0.1:8765). Без пароля разрешены только запросы с этого компьютера на локальный адрес. Не выставляй такой экземпляр через прокси. Если порт нужен другой, задай `PORT`. По умолчанию данные сохраняются в `data/`, можно указать `WAVE_DATA`.
+Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)**. Without `WAVE_PASSWORD`, access is restricted to loopback (`127.0.0.1`). Data is persisted in `data/` (override via `WAVE_DATA`).
 
-1. Нажми «+» и выбери «Список треков». Вставь строки вида `Muse — Blockades`. Если указать название плейлиста, все его треки по умолчанию будут считаться знакомыми. Для списка кандидатов или векторов оставь название пустым.
-2. Чтобы посмотреть пример без аккаунтов, выбери «Находки → Пример Muse». Пример добавляет 16 записей в каталог, помечает Blockades знакомым и выбирает трек как источник. Это снимок одного ответа [ListenBrainz Labs](https://labs.api.listenbrainz.org/similar-recordings/json?recording_mbids=f5f18adf-86a4-4ced-9d91-a15a98f2de36&algorithm=session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30). При интервале 6 выдача содержит четыре разных артиста. Для всех 15 кандидатов поставь интервал 0.
-3. Добавь собственные аудиофайлы через «+». Поддержка формата при воспроизведении зависит от браузера. Если исполнитель и название совпадают с записью, обновится та же карточка. Можно привязать файл вручную через «Ещё». Размер запроса ограничен 150 МиБ с учётом служебных данных.
-4. На экране «Слушать» выбери режим, нажми кнопку источника над названием, затем «Запустить волну». Выбери «Находки → Подобрать» для списка, где допустимы записи без аудио. Кнопка с тремя точками открывает объяснение оценки и обратную связь.
-5. В «Параметрах» меняй настройки и сохраняй пресеты. Числа от 0 до 1 относятся к весам, порогам, долям и уровню признаков. Интервалы в треках, периоды в днях и годы остаются целыми. Если подходящих треков мало, ослабь фильтры или уменьши интервал повторения артиста.
+### 2. VPS Deployment (Docker Compose)
 
-## Форматы
-
-Импорт принимает UTF-8, TXT, CSV с заголовками artist/title или «Исполнитель» и «Название», JSON, расширенный M3U с EXTINF. Пример JSON приведён ниже.
-
-```json
-[
-  {"artist":"Группа","title":"Запись","year":2020,"genre":"rock, synth","language":"ru","energy":0.73,"valence":0.48,"popularity":0.2,"vocals":"Женский"}
-]
-```
-
-Значения вокала — «Мужской», «Женский», «Инструментал». Для языка и жанра используй одинаковые обозначения в фильтре и метаданных. Жёсткий фильтр по языку, жанру, вокалу или суженному периоду исключает записи без соответствующего признака. Настроение, энергия и популярность влияют на порядок. Кнопка «Авто» снимает целевое значение. Для редактирования открой «Ещё → Изменить признаки».
-
-## Где искать музыку
-
-В новой базе внешние источники выключены. В «Настройки → Внешние источники» выбери нужные каталоги. Каждый получает введённый запрос или данные для поиска трека. История и оценки остаются на сервере.
-
-### Поиск по названию
-
-- **Один трек.** В «Коллекция → Поиск по названию» выбери источник, введи название или исполнителя и нажми «Найти». Кнопка «Добавить» ставит выбранную запись в очередь. Для существующего трека без файла есть «Ещё → Найти запись автоматически» и «Выбрать версию».
-- **Новые треки.** Включи «Искать автоматически при импорте и в находках ListenBrainz». Теперь при импорте списка «Исполнитель — Название» или получении похожих треков сервер ставит их в очередь. Демо и загрузка векторов автопоиск не запускают.
-- **Уже добавленные треки.** В «Коллекция → Без аудио» запусти поиск на текущей странице или для всей коллекции. Массовый поиск пропускает скрытые треки, заблокированных исполнителей и записи из импорта признаков. В «Находках» можно обработать текущую выдачу.
-- **Ход работы.** Строка над страницей показывает остаток очереди. «Результаты поиска» показывает счётчики и последние 10 завершённых заданий. Там же можно остановить очередь. Сервер продолжает работу после закрытия вкладки и восстанавливает очередь после перезапуска. При временном ограничении HTTP 429 предусмотрено до двух повторов с задержкой до пяти минут каждый. Если лимит исчерпан, повтори поиск позднее через меню записи.
-
-Порядок автоматической проверки — OpenSubsonic, SoundCloud, YouTube Music, YouTube (поиск), Openverse, Jamendo, YouTube (встроенное видео). Используются только настроенные и разрешённые источники. Для SoundCloud / YouTube Music / YouTube (поиск) работает умное сопоставление с отсевом live/remix/cover/slowed/instrumental и пропуском 30-секундных превью SoundCloud Go+. Ранее привязанный файл сохраняется.
-
-### Какие источники доступны
-
-- **SoundCloud (через yt-dlp).** Работает без ключей и авторизации. Скачивает полные треки (30-секундные превью пропускаются) и обложки. Файлы хранятся в общем LRU-кеше `data/cache/` с лимитом `WAVE_CACHE_MB`, а при лайке переносятся в постоянное хранилище `data/files/`.
-- **YouTube Music / YouTube (через ytmusicapi и yt-dlp).** Поддерживает скачивание аудио и обложек. Если YouTube запрашивает подтверждение входа, задай путь к собственным cookies через `YTDLP_COOKIES`; при блокировке источник автоматически ставится на паузу на 5 минут, чтобы не тормозить Flow.
-- **[OpenSubsonic](https://opensubsonic.github.io/docs/extensions/apikeyauth/).** Для своей медиатеки на сервере с поддержкой apiKeyAuthentication задай `SUBSONIC_URL` (корневой адрес без /rest) и `SUBSONIC_API_KEY`. Нужен HTTPS, для localhost допустим HTTP. При обычном запуске передай переменные окружения процессу, при запуске через Compose укажи их в .env. После перезапуска разреши источник в настройках. Поиск выполняется через search3, оригинал загружается через download.
-- **[Openverse](https://openverse.org/).** Без ключа, только записи с пометкой CC0 1.0 из Wikimedia Commons. Поиск и загрузка зависят от лимитов двух сервисов. У анонимного поиска небольшой суточный лимит. Для больших списков этот источник лучше выключить. Оба файловых источника сохраняют проверенные файлы до 150 МиБ в `data/files/`. Эти файлы доступны для волны и остаются после отключения источника. Лимит кеша подключённой папки на них не распространяется.
-
-- **ListenBrainz.** Разреши в настройках. «Находки → Найти новые» предложит до трёх названий из выбранного источника. Оставь нужные галочки. Запрос по одному треку также доступен через «Ещё». Поиск учитывает два алгоритма по сессиям, нормализует оценки внутри каждого и объединяет записи по MBID. Результаты остаются в каталоге. Неточное совпадение исполнителя или названия может дать пустой ответ. Аудиофайлы из этого API не поступают.
-- **Jamendo.** Для поиска нужен собственный Client ID, переменная `JAMENDO_CLIENT_ID` и разрешение в настройках. «Найти новые» позволяет добавить найденные потоки. Браузер получает аудио от провайдера, оно не записывается на диск сервером. Доступность зависит от выданных провайдером URL и правил сервиса.
-- **[YouTube Music](https://ytmusicapi.readthedocs.io/).** Неофициальный поиск через ytmusicapi сохраняет ID видео. Нажатие на трек с пометкой YouTube открывает отдельный встроенный плеер. Если владелец запретил встраивание, доступен переход на YouTube. Видео не скачиваются и не участвуют в фоновой аудиоочереди.
-- **Облачная папка.** Подключи собственную музыкальную папку в файловой системе, например через rclone mount для Google Drive с доступом только для чтения. Задай `WAVE_LIBRARY` равным абсолютному пути к ней, запусти приложение и нажми «+ → Сканировать подключённую папку». Для Docker добавь каталог как bind mount только для чтения, например `/mnt/music:/music:ro`, и передай контейнеру `WAVE_LIBRARY=/music`. Каталог должен быть доступен пользователю процесса. Кеш пополняется при воспроизведении, лимит `WAVE_CACHE_MB` по умолчанию 5120 МиБ. Из кеша вытесняются самые давно использованные треки без лайка. При нехватке места трек читается напрямую. Загруженные вручную файлы в этот лимит не входят. Изменение файлов на облаке требует повторного сканирования. Удалённые извне файлы могут остаться в индексе.
-
-В «Настройки → Хранилище → Предзагрузка треков» выбери от 1 до 30 или «Выкл.». По умолчанию во время воспроизведения сервер проверяет первые 5 позиций очереди и по одному копирует в кеш файлы из подключённой папки. Потоки и загруженные вручную файлы он пропускает. При нехватке места у текущего трека и ближайших записей приоритет. Отключение предзагрузки сохраняет уже загруженные файлы и обычное кеширование при воспроизведении.
-
-Нажми на название трека в нижней панели, чтобы открыть крупные кнопки, перемотку, оценку и переход к очереди. Браузерный Media Session API даёт системные кнопки там, где это поддерживает браузер. При обрыве сети плеер сохраняет очередь в открытой вкладке и пробует продолжить после восстановления связи. Если подбор следующей порции музыки задержался, плеер ждёт ответ. Для проверки на реальном Android включи очередь из нескольких собственных записей, заблокируй экран, проверь автопереход, паузу и следующий трек. Система может остановить вкладку. Последняя позиция и прослушанные интервалы сохраняются при паузе, при скрытии вкладки и примерно каждые 20 секунд при наличии сети, при открытии сайта на другом устройстве воспроизведение остаётся на паузе.
-
-## Как устроено ранжирование
-
-После фильтров сервер сочетает персональные оценки, сходство звучания, совпадения плейлистов, связи ListenBrainz, сессию, целевые признаки и близость по совместным прослушиваниям. Учитываются доступные сигналы. Исследование добавляет случайность и преимущество другим артистам. Для воспроизводимой сортировки установи его в 0. Доля новых треков 1 или 0 задаёт жёсткий фильтр, промежуточные доли являются целевыми. Строгий интервал артиста может сократить очередь. Поток пополняется, пока остаются подходящие треки.
-
-Знакомость учитывает объединение прослушанных интервалов. Перемотка к концу и повтор одного отрывка не превращают песню в полностью прослушанную. Для сходства со звуковым профилем и по слушателям учитываются до трёх лучших совпадений среди опорных треков. Векторы разных моделей и разных запусков обучения не сравниваются. Сильное сходство с лайками или дизлайками влияет и на песни других исполнителей.
-
-При реакциях используется онлайн-обновление весов логистической регрессии. Для выдачи берётся взвешенное среднее сигналов. Ручное изменение веса отключает автоматические веса. В «Аналитике» есть последние версии и откат. Ошибка отдельного сигнала вычисляется на реакциях, где этот сигнал был доступен. Это оценка по наблюдениям, она не доказывает, что конкретная модель вызвала лайк.
-
-ИИ-фильтр использует поле `ai` в диапазоне 0–1 и твою отметку «Подозрение на ИИ». Данные без оценки проходят фильтр. Белый список артиста отключает для него этот фильтр, чёрный исключает его из подбора. Оценка является эвристикой.
-
-## Обучение на ноутбуке
-
-Тяжёлое окружение нужно только для `trainer.py`. На текущем ноутбуке готово `.trainer` с Python 3.14. При новой установке создай его и установи `requirements-trainer.txt`. Сырые данные остаются на ноутбуке.
+Create a `.env` file from `.env.example` with a strong `WAVE_PASSWORD` (and optional `WAVE_HTTPS=1`, `GDRIVE_REMOTE`, `SUBSONIC_URL`, `LASTFM_API_KEY`, `LOCAL_VIBE_URL`):
 
 ```bash
-.trainer/bin/python trainer.py --listens listens.csv --audio audio.csv --out features.jsonl
+cp .env.example .env
+docker compose up -d --build
 ```
 
-Можно указать только один из двух источников. Загрузи JSONL в «+ → Признаки с ноутбука». Сервер читает его по одной записи и при ошибке откатывает изменения целиком. Для одного файла действует общий предел 150 МиБ с учётом служебных данных, для одной строки — 256 КиБ. Большой JSONL можно разделить по границам строк. Эта загрузка сохраняет старые лайки и плейлисты, а новые треки считает кандидатами без признака знакомства. Доступен и старый вариант с расширением .json через «Список треков». До загрузки проверь, что имена исполнителей и треков совпадают с каталогом. Иначе будут добавлены новые записи.
+The Compose service binds only to `127.0.0.1:8765` (designed to sit behind a TLS reverse proxy such as Nginx/Caddy), caps container memory at `1 GB`, and persists state in a named Docker volume.
 
-- В `listens.csv` нужны столбцы `user,artist,title,count`. Каждая строка отражает число прослушиваний. Вместо user можно использовать ID плейлиста. Разреженная матрица нормализуется, TruncatedSVD строит до 32 компонент. Для осмысленного результата нужны независимые слушатели или плейлисты с пересечениями. Обучение рассчитано на подготовленную выборку, весь многогигабайтный дамп загружать не следует.
-- В `audio.csv` нужны `artist,title,path,ai_label`. Пути к своим файлам задаются относительно CSV или абсолютно. Из трёх фрагментов вычисляются 58 признаков спектра и ритма. Для сопоставимости обрабатывай всю коллекцию одним запуском. Оставь ai_label пустым для неизвестных треков. При наличии минимум 10 примеров с меткой 0 и 10 с меткой 1 обучается экспериментальный классификатор. Качество зависит от разметки, готового универсального детектора нет.
-
-## Запуск на VPS
-
-В каталоге есть Dockerfile и compose.yaml. Для контейнера задай уникальный `WAVE_PASSWORD` в локальном `.env` по образцу `.env.example`. Compose публикует порт только на loopback, ограничивает память 1 ГиБ и хранит данные в именованном томе. Команда запуска — `docker compose up -d --build`. Перед внешним доступом нужен защищённый канал. Для HTTPS установи `WAVE_HTTPS=1` и передавай исходный Host через прокси. Перезапуск процесса завершает сессию. Не публикуй пароли и папку данных. Для согласованной резервной копии останови процесс и скопируй папку данных вместе с базой, файлами и журналами. Отдельно сохрани оригиналы из подключённого каталога.
-
-## Структура проекта
-
-- `app.py` связывает Flask, базу и фоновый обработчик. При запуске через `python app.py` работает один обработчик очереди на базу. Не запускай несколько таких процессов на одной базе.
-- `muse/matching.py` описывает запись, результаты поиска (`Download`, `YtDlpAsset`, `Stream`, `Video`), интерфейс `Provider` и строгое/умное сопоставление `choose(..., pick_best=...)`. Для нового источника реализуй `query` и `search`, зарегистрируй адаптер в `muse/providers.py` и добавь подпись в `static/sources.js`.
-- `muse/covers.py` извлекает встроенные обложки, скачивает и масштабирует обложки из источников и сохраняет их атомарно в `data/covers/` (раздача через `GET /api/cover/<id>`).
-- `muse/jobs.py` хранит задания в SQLite, сверяет разрешения, запускает фоновый поиск и single-flight загрузку по требованию (`ensure`, `POST /api/prepare/<id>`). `muse/routes.py` отвечает за HTTP и подписанные результаты выбора. Адреса скачивания и ключи остаются на сервере.
-- `muse/audio.py` проверяет входящие файлы и скачивает аудио (`download`, `download_ytdlp`), `muse/cache.py` управляет единым LRU-кешем для `cloud/` и `cache/` с промоутом лайкнутых треков в постоянное хранилище `data/files/`, `muse/network.py` обрабатывает ответы HTTP. Интерфейс поиска и предзагрузчик находятся в `static/sources.js` и `static/prefetch.js`.
-
-## Проверки
+### 3. Flutter Mobile App (Android / iOS)
 
 ```bash
+cd mobile
+flutter pub get
+flutter run
+```
+
+For local USB testing on Android, forward the port with `adb reverse tcp:8765 tcp:8765` and connect to `http://127.0.0.1:8765`. For remote access, use your HTTPS domain. See [mobile/README.md](mobile/README.md) for details.
+
+### 4. Audio Feature Worker (Local CPU / DSP or Kaggle GPU)
+
+```bash
+# Zero-dependency deterministic DSP fallback
+.venv/bin/python worker/audio_worker.py \
+  --db data/wave.db \
+  --out data/features_delta.jsonl \
+  --models dsp \
+  --compute-map
+
+# Full CLAP + EffNet + UMAP 2D (GPU or multi-core CPU)
+.worker-venv/bin/python worker/audio_worker.py \
+  --db data/wave.db \
+  --out data/features_delta.jsonl \
+  --device auto \
+  --models clap,effnet \
+  --compute-map \
+  --push-url http://127.0.0.1:8765/api/features
+```
+
+---
+
+## Testing & Benchmarks
+
+```bash
+# Backend & RecSys unit test suite
 .venv/bin/python -m unittest discover -s tests -v
-PYTHONPATH=. OPENBLAS_NUM_THREADS=1 .trainer/bin/python tests/check_trainer.py
+
+# Offline RecSys v1 vs v2 holdout evaluation (Recall@30, NDCG@30, HitRate@30, Coverage, Latency)
+PYTHONPATH=. .venv/bin/python tests/eval_recsys.py
+
+# Synthetic 50,000-track ranking latency & peak RSS benchmark
+PYTHONPATH=. .venv/bin/python tests/benchmark.py 50000
+
+# Flutter mobile app static analysis & widget/session tests
+cd mobile && flutter analyze && flutter test
 ```
 
-Для браузерных тестов нужны Playwright и Chromium. Для mobile.cjs и playback.cjs перед каждым запуском создай отдельный экземпляр с пустым `WAVE_DATA` на порту 8766 без пароля. Все браузерные проверки используют WAV с тишиной.
+Playwright end-to-end tests (`tests/sources.cjs`, `tests/mobile.cjs`, `tests/playback.cjs`) additionally verify provider resolution, Media Session playback, queue persistence, and offline/reconnect recovery.
 
-- `node tests/sources.cjs` сам поднимает временную базу, приложение на порту 18773 и локальный тестовый OpenSubsonic. Проверяет поиск, дедупликацию, скачивание, воспроизведение и ручной выбор.
+---
 
-- `node tests/mobile.cjs` проверяет импорт, параметры, реакции, восстановление позиции и размеры экранов.
-- `node tests/playback.cjs` проверяет команды Media Session, перемотку, переход после окончания записи, задержку выдачи, обрыв и восстановление связи. Этот тест выполняется в Chromium и не воспроизводит управление питанием на конкретном телефоне.
-- `PYTHONPATH=. .venv/bin/python tests/benchmark.py 50000` создаёт временный синтетический каталог с 58 звуковыми и 32 коллаборативными признаками. Каждая пятая запись имеет тестовый путь. Вывод содержит число записей, флаг очереди с аудио, длительность подбора в секундах, пик RSS процесса в МиБ и начало выдачи. Результат зависит от компьютера.
-
-Интерфейс использует локальные Manrope и Lucide. Лицензии находятся в static.
+<p align="center">
+  <sub>UI typography and iconography powered by local <a href="static/Manrope-LICENSE.txt">Manrope</a> and <a href="static/Lucide-LICENSE.txt">Lucide</a>.</sub>
+</p>
